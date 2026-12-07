@@ -36,19 +36,33 @@ final class Toilets
         $lat=round(($south+$north)/2,3); $lon=round(($west+$east)/2,3);
         $latSpan=max(.02,round($north-$south+.02,2)); $lonSpan=max(.02,round($east-$west+.02,2));
         $params=['xIdiom'=>'Desktop','lat'=>$lat,'lon'=>$lon,'latDegrees'=>$latSpan,'lonDegrees'=>$lonSpan,'clat'=>$lat,'clon'=>$lon,
-            'cDate'=>date('d M Y H:i:s'),'openNow'=>'false','mask'=>0,'enforcePrefs'=>'false','appType'=>'Mobile'];
-        $key='area-'.hash('sha256',json_encode([$lat,$lon,$latSpan,$lonSpan]));
+            'cDate'=>date('d M Y H:i:s'),'openNow'=>'true','mask'=>0,'enforcePrefs'=>'false','appType'=>'Mobile'];
+        $key='area-availability-'.hash('sha256',json_encode([$lat,$lon,$latSpan,$lonSpan]));
         $data=self::cached($key,static function() use ($params,$fixture): array {
-            $payload=$fixture ? $fixture('area',$params) : self::fetch('GetFacilitysInBoundingBox?'.http_build_query($params));
-            if (!is_array($payload['Facilitys'] ?? null) || !is_numeric($payload['Ct'] ?? null) || count($payload['Facilitys'])>500) { throw new RuntimeException('The toilet source returned an invalid list.'); }
-            $items=[];
-            foreach ($payload['Facilitys'] as $raw) { $row=self::normalize($raw); if ($row) { $items[]=$row; } }
-            if ($payload['Ct']>0 && !$items) { throw new RuntimeException('The toilet source returned no usable records.'); }
-            return ['toilets'=>$items,'limited'=>(int)$payload['Ct']>=36 || (int)$payload['Ct']>count($items),
-                'providerMessage'=>self::text($payload['Msg'] ?? '',500)];
+            $items=[]; $limited=false;
+            // The unfiltered lookup supplies facilities omitted by the provider's open-now filter.
+            foreach (['true','false'] as $openNow) {
+                $params['openNow']=$openNow;
+                $payload=$fixture ? $fixture('area',$params) : self::fetch('GetFacilitysInBoundingBox?'.http_build_query($params));
+                if (!is_array($payload['Facilitys'] ?? null) || !is_numeric($payload['Ct'] ?? null) || count($payload['Facilitys'])>500) { throw new RuntimeException('The toilet source returned an invalid list.'); }
+                $usable=0;
+                foreach ($payload['Facilitys'] as $raw) {
+                    $row=self::normalize($raw);
+                    if (!$row) { continue; }
+                    $usable++;
+                    $hours=self::text($raw['O'] ?? '',1000);
+                    $unknown=$row['hours']==='Hours not supplied' && !preg_match('/^CLOSED:/i',$hours);
+                    if (!$row['listedClosed'] && ($unknown || ($openNow==='true' && preg_match('/^OPEN:\s*\S/i',$hours)))) {
+                        $items[$row['id']]=$row;
+                    }
+                }
+                if ($payload['Ct']>0 && !$usable) { throw new RuntimeException('The toilet source returned no usable records.'); }
+                $limited=$limited || (int)$payload['Ct']>=36 || (int)$payload['Ct']>count($payload['Facilitys']);
+            }
+            return ['toilets'=>array_values($items),'limited'=>$limited];
         });
-        $data['toilets']=array_values(array_filter($data['toilets'],static fn($t)=>$t['lon']>=$west && $t['lon']<=$east && $t['lat']>=$south && $t['lat']<=$north));
-        $data['message']='Live source queried for nearby locations around the map centre. Pan or zoom for more; this is not a complete metro inventory. Opening hours and availability can change.';
+        $data['toilets']=$data['stale'] ? [] : array_values(array_filter($data['toilets'],static fn($t)=>$t['lon']>=$west && $t['lon']<=$east && $t['lat']>=$south && $t['lat']<=$north));
+        $data['message']='Showing nearby toilets listed as open or with unknown hours. Pan or zoom for more; this is not a complete metro inventory. Opening hours and availability can change.';
         return $data;
     }
 
@@ -83,6 +97,7 @@ final class Toilets
         // O is the source's schedule description, not sensor-verified occupancy.
         $hours=self::text($raw['O'] ?? '',1000);
         $hours=preg_replace('/^(?:OPEN|CLOSED):\s*/i','',$hours);
+        if (preg_match('/^(?:unknown|(?:opening )?hours not (?:supplied|specified|available|provided)|not (?:specified|available|provided))\.?$/i',$hours)) { $hours=''; }
         return ['id'=>$id,'name'=>self::text($raw['T'] ?? 'Public toilet',200),'lat'=>$lat,'lon'=>$lon,
             'address'=>self::text(trim(($raw['A1'] ?? '').' '.($raw['L'] ?? '')),300),'type'=>self::text($raw['F'] ?? '',100),
             'hours'=>$hours!=='' ? $hours : 'Hours not supplied','listedClosed'=>($raw['C'] ?? false)===true || ($mask & 1048576)===1048576,

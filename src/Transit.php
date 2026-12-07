@@ -471,6 +471,40 @@ final class Transit
         return $result;
     }
 
+    /** Find the next ride on the same route and service day between the two selected stops. */
+    public function laterDeparture(string $tripId, string $serviceDate, string $from, string $to, int $boarding): array
+    {
+        $this->activeGuard();
+        $date=\DateTimeImmutable::createFromFormat('!Ymd',$serviceDate,new \DateTimeZone('Australia/Perth'));
+        if (!$date || $date->format('Ymd')!==$serviceDate || $from===$to) {
+            throw new \InvalidArgumentException('Choose a scheduled service and two different stops.');
+        }
+        $base=$date->getTimestamp();
+        $seconds=$boarding-$base;
+        $serviceIds=[];
+        foreach ($this->serviceDays($base) as $day) {
+            if ($day['date']===$serviceDate) { $serviceIds=$day['ids']; break; }
+        }
+        if (!$serviceIds || $seconds<0) { return ['checked'=>false]; }
+        $marks=implode(',',array_fill(0,count($serviceIds),'?'));
+        $query=$this->db->prepare("SELECT t.route_id
+            FROM trips t JOIN stop_times b ON b.trip_id=t.id
+            WHERE t.id=? AND b.stop_id=? AND b.departure=? AND b.pickup<>1 AND t.service_id IN ($marks)
+            AND EXISTS (SELECT 1 FROM stop_times a WHERE a.trip_id=t.id AND a.stop_id=? AND a.seq>b.seq AND a.dropoff<>1)");
+        $query->execute(array_merge([$tripId,$from,$seconds],$serviceIds,[$to]));
+        $route=$query->fetchColumn();
+        if ($route===false) { return ['checked'=>false]; }
+        $query=$this->db->prepare("SELECT t.id,b.departure,b.pickup,a.dropoff
+            FROM trips t JOIN stop_times b ON b.trip_id=t.id JOIN stop_times a ON a.trip_id=t.id
+            WHERE t.route_id=? AND b.stop_id=? AND b.departure>? AND b.pickup<>1
+            AND a.stop_id=? AND a.seq>b.seq AND a.dropoff<>1 AND t.service_id IN ($marks)
+            ORDER BY b.departure,t.id,a.seq LIMIT 1");
+        $query->execute(array_merge([$route,$from,$seconds,$to],$serviceIds));
+        $next=$query->fetch();
+        return ['checked'=>true,'tripId'=>$next ? (string)$next['id'] : null,'departure'=>$next ? date(DATE_ATOM,$base+(int)$next['departure']) : null,
+            'arrangement'=>$next && ((int)$next['pickup']!==0 || (int)$next['dropoff']!==0)];
+    }
+
     /** The remaining incoming path to a particular scheduled boarding-stop visit. */
     public function approach(string $tripId,string $stopId,?int $now=null,?string $serviceDate=null,?string $boardingAt=null): array
     {

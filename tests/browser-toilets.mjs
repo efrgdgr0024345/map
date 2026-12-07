@@ -7,10 +7,11 @@ try{for(const width of [320,390,1366]){
  const context=await browser.newContext({viewport:{width,height:900},isMobile:width<760,hasTouch:width<760});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  let calls=0,details=0,mode='normal';
  const toilets=[{id:'123',name:'Fixture toilet',lat:-31.9505,lon:115.8586,address:'1 Test St Perth',type:'Park',hours:'Mon-Fri 8am-8pm',listedClosed:false,amenities:['Accessible toilets','Baby change','Key required'],sourceUrl:'https://toiletmap.gov.au/facility/123'},
- {id:'456',name:'Fixture closed toilet',lat:-31.9497,lon:115.8598,address:'2 Test St Perth',hours:'Hours not supplied',listedClosed:true,amenities:['Drinking water'],sourceUrl:'https://toiletmap.gov.au/facility/456'}];
+ {id:'456',name:'Fixture closed toilet',lat:-31.9497,lon:115.8598,address:'2 Test St Perth',hours:'Hours not supplied',listedClosed:true,amenities:['Drinking water'],sourceUrl:'https://toiletmap.gov.au/facility/456'},
+ {id:'321',name:'Fixture unknown hours',lat:-31.9497,lon:115.8598,hours:'Hours not supplied',listedClosed:false,sourceUrl:'https://toiletmap.gov.au/facility/321'}];
  const meta=()=>({source:'National Public Toilet Map',sourceUrl:'https://toiletmap.gov.au/',updatedAt:new Date().toISOString(),stale:mode==='stale',cacheSeconds:120,limited:true});
  await page.route('**/api.php*',async route=>{const url=new URL(route.request().url()),a=url.searchParams.get('action');let data={};
-  if(a==='toilets'){calls++;if(mode==='fail'){await route.fulfill({status:503,json:{error:'Fixture outage'}});return;}if(mode==='slow')await new Promise(r=>setTimeout(r,300));data={...meta(),toilets:mode==='duplicate'?[...toilets,{...toilets[0],id:'789',name:'Fixture upstairs toilet',sourceUrl:'https://toiletmap.gov.au/facility/789'}]:toilets};}
+  if(a==='toilets'){calls++;if(mode==='fail'){await route.fulfill({status:503,json:{error:'Fixture outage'}});return;}if(mode==='slow')await new Promise(r=>setTimeout(r,300));data={...meta(),toilets:mode==='duplicate'?[...toilets.slice(0,2),{...toilets[0],id:'789',name:'Fixture upstairs toilet',sourceUrl:'https://toiletmap.gov.au/facility/789'}]:toilets};}
   else if(a==='toilet'){details++;const t=toilets.find(t=>t.id===url.searchParams.get('id'))||{...toilets[0],id:'789',name:'Fixture upstairs toilet'};data={...meta(),toilet:{...t,notes:[{label:'Access',text:'Collect key from reception'},{label:'Hours',text:'Public holidays may differ'}],operator:'Fixture Council',contactPhone:'08 1234 5678'}};}
   else if(a==='status')data={mode:'timetable',routeRevision:'toilet-fixture'};
   else if(a==='vehicles')data={vehicles:[],stops:[],lines:[],generatedAt:new Date().toISOString()};
@@ -22,17 +23,21 @@ try{for(const width of [320,390,1366]){
  check(calls===0,`${width}px toilet API stays idle until the WC toggle is enabled`);
  const button=page.getByRole('button',{name:'Show public toilets',exact:true});const rect=await button.boundingBox();check(rect.x>=0&&rect.y>=0&&rect.y+rect.height<=900,`${width}px WC toggle beside zoom controls is reachable`);
  await button.click();await page.waitForFunction(()=>document.querySelectorAll('.toilet-marker').length===2);
- check(await page.locator('#map-toilets').getAttribute('aria-pressed')==='true',`${width}px WC toggle renders individual facilities`);
- await page.locator('.toilet-marker').first().click();await page.waitForFunction(()=>document.querySelector('.toilet-popup')?.textContent.includes('Collect key from reception'));
+ check(await page.locator('#map-toilets').getAttribute('aria-pressed')==='true',`${width}px WC toggle shows the open and unknown facilities`);
+ await page.locator('.toilet-marker:not(.toilet-unknown)').click();await page.waitForFunction(()=>document.querySelector('.toilet-popup')?.textContent.includes('Collect key from reception'));
  const text=await page.locator('.toilet-popup').innerText();check(text.includes('Mon-Fri 8am-8pm')&&text.includes('Accessible toilets')&&text.includes('Baby change')&&text.includes('Key required'),`${width}px popup includes published hours and useful facilities`);
  check(text.includes('Fixture Council')&&text.includes('Public holidays may differ')&&details>=1,`${width}px opening a pin fetches additional live access and operator notes`);
  check(await page.locator('.toilet-popup a').getAttribute('href')==='https://toiletmap.gov.au/facility/123',`${width}px popup links to the official facility record`);
  check(text.includes('cache up to 2 min')&&!text.includes('Open now'),`${width}px source fetch time is visible without inventing live opening status`);
- await page.locator('.leaflet-popup-close-button').click();await page.locator('.toilet-marker').nth(1).click();await page.waitForFunction(()=>document.querySelector('.toilet-popup')?.textContent.includes('Listed as closed'));
- check((await page.locator('.toilet-popup').innerText()).includes('Hours not supplied'),`${width}px closed status and unknown hours remain explicit`);
+ await page.locator('.leaflet-popup-close-button').click();
+ const unknown=page.locator('.toilet-marker.toilet-unknown');
+ check((await unknown.innerText()).includes('WC?') && (await unknown.getAttribute('title')).includes('hours unknown') && await unknown.locator('.toilet-marker-body').evaluate(node=>getComputedStyle(node).backgroundColor)==='rgb(136, 80, 0)',`${width}px unknown hours use an amber WC? marker and an explicit label`);
+ await unknown.click();
+ await page.waitForFunction(()=>document.querySelector('.toilet-popup')?.textContent.includes('Collect key from reception'));
+ check((await page.locator('.toilet-popup').innerText()).includes('Hours unknown · check before visiting'),`${width}px unknown hours remain labelled after details load`);
  await page.locator('.leaflet-popup-close-button').click();
  await page.evaluate(()=>Nextstop.getMap().setZoom(12,{animate:false}));await page.waitForFunction(()=>document.querySelectorAll('.toilet-cluster').length>0);
- check(true,`${width}px overview clusters toilet locations`);
+ check((await page.locator('.toilet-cluster.toilet-unknown').getAttribute('title')).includes('1 with hours unknown'),`${width}px overview cluster identifies facilities with unknown hours`);
  await page.locator('.toilet-cluster').first().click();await page.waitForFunction(()=>Nextstop.getMap().getZoom()>=16);
  check(true,`${width}px clicking a cluster opens the detailed area`);
  mode='duplicate';await page.evaluate(()=>__toiletTest.fetchToilets());
@@ -41,7 +46,11 @@ try{for(const width of [320,390,1366]){
  await page.waitForFunction(()=>document.querySelectorAll('.toilet-popup').length===1 && document.querySelector('.toilet-popup')?.textContent.includes('Fixture upstairs toilet') && document.querySelector('.toilet-popup')?.textContent.includes('Collect key from reception'));
  check((await page.locator('.toilet-popup').innerText()).includes('Fixture upstairs toilet'),`${width}px facilities at the same coordinates can be selected individually`);
  await page.locator('.leaflet-popup-close-button').click();
- mode='stale';await page.evaluate(()=>__toiletTest.fetchToilets());check((await page.locator('#map-toilets').getAttribute('title')).includes('Saved data'),`${width}px source outage fallback is clearly labelled as saved data`);
+ mode='stale';await page.evaluate(()=>__toiletTest.fetchToilets());check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px stale opening statuses remove all pins`);
+ mode='normal';await page.evaluate(()=>__toiletTest.fetchToilets());
+ check(await page.locator('.toilet-marker').count()===2,`${width}px a successful refresh restores open and unknown facilities`);
+ mode='fail';await page.evaluate(()=>__toiletTest.fetchToilets());
+ check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px failed refresh removes all pins`);
  await page.locator('#map-toilets').click();check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px toggle removes toilet pins without changing journey state`);
  mode='slow';await page.locator('#map-toilets').click();await page.locator('#map-toilets').click();await page.waitForTimeout(400);
  check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px a delayed result cannot restore a disabled layer`);

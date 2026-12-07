@@ -147,6 +147,14 @@ try {
     timetableCheck(timetableRow($departures,'phone-pickup')['routeColor'] === '#002F6C' && preg_match('/^#[0-9A-F]{6}$/', timetableRow($departures,'driver-pickup')['routeColor']) === 1, 'named CAT fallback and invalid-feed-colour sanitization reach stop timetables');
     $numericTrip = $transit->timetable('', 'numeric-service', $at, $today);
     timetableCheck($numericTrip['trip']['id'] === 'numeric-service' && $numericTrip['serviceDate'] === $today && count($numericTrip['stops']) === 2, 'numeric-text GTFS service identifiers remain active in full trip timetable lookups');
+    $later = $transit->laterDeparture('early', $today, 'A', 'B', $midnight + 600);
+    timetableCheck($later['checked'] && strtotime($later['departure']) === $midnight + 3900, 'later departure respects calendar additions and skips cancelled service');
+    $later = $transit->laterDeparture('morning', $today, 'A', 'B', $midnight + 4230);
+    timetableCheck($later['checked'] && strtotime($later['departure']) === $midnight + 8100, 'later departure skips prohibited pickup and other routes');
+    $later = $transit->laterDeparture('night', $yesterday, 'A', 'B', $midnight + 3600);
+    timetableCheck($later['checked'] && $later['departure'] === null, 'last ride retains its service day after midnight');
+    timetableCheck(!$transit->laterDeparture('night', $yesterday, 'A', 'C', $midnight + 3600)['checked'], 'a prohibited destination cannot produce a last ride warning');
+    timetableCheck(!$transit->laterDeparture('morning', $today, 'A', 'B', $midnight + 4200)['checked'], 'a mismatched boarding timestamp cannot produce a last ride warning');
     $nightTrip = $transit->timetable('', 'night', $at, $yesterday);
     timetableCheck($nightTrip['serviceDate'] === $yesterday && $nightTrip['trip']['serviceDate'] === $yesterday && count($nightTrip['stops']) === 3, 'full trip timetable identifies the selected service day and every ordered stop');
     timetableCheck(strtotime($nightTrip['stops'][0]['departure']) === $midnight + 3600 && strtotime($nightTrip['stops'][2]['arrival']) === $midnight + 4800, 'full trip timetable converts clocks beyond 24:00 to the following local day');

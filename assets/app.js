@@ -30,6 +30,16 @@
     svg.append(path);
     return svg;
   };
+  const settingsKey = 'nextstop-settings-v1';
+  const settings = { places: true, phones: false, toilets: false, unknownToilets: true,
+    nearby: true, autoTransfer: true, notices: true, backup: true, boardingTips: true };
+  try {
+    const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
+    for (const key of Object.keys(settings)) if (typeof saved?.[key] === 'boolean') settings[key] = saved[key];
+  } catch {}
+  const noticeAsset = document.currentScript?.dataset.stopNotices;
+  let stopNotices = [], noticeRequest, backupCheck;
+
   const state = {
     mapOnly: false, mapOnlyDialogs: [], mapOnlyClosedDialogs: new WeakMap(), mapOnlyFocus: null,
     origin: { lat: -31.9505, lon: 115.8586, name: 'Perth Busport' },
@@ -64,6 +74,126 @@
   const perthTime = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit', hour12: true });
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let map, journeyLayers, networkLayers, stopLayers, moveTimer;
+
+  function syncSettings() {
+    for (const input of $('settings').querySelectorAll('[data-setting]')) input.checked = settings[input.dataset.setting];
+    $('settings').querySelector('[data-setting="unknownToilets"]').disabled = !settings.toilets;
+  }
+
+  function setSetting(key, enabled, announce = true) {
+    settings[key] = enabled;
+    try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch {}
+    syncSettings();
+    if (key === 'places') window.NextstopPois?.setEnabled(enabled);
+    if (key === 'phones' && state.phonesEnabled !== enabled) togglePhones(announce);
+    if (key === 'toilets' && state.toiletsEnabled !== enabled) toggleToilets(announce);
+    if (key === 'unknownToilets') { renderToilets(); updateToiletControl(); }
+    if (key === 'nearby') {
+      if (enabled) fetchNearbyBus(true);
+      else { clearNearbyBus(); drawNetworkLines(); }
+    }
+    if (key === 'autoTransfer' && enabled) maybeAutoGuidance();
+    if (key === 'notices') {
+      if (enabled) loadStopNotices();
+      if (state.nearbyBusData) {
+        state.nearbyRenderKey = '';
+        renderNearbyBus(state.nearbyBusData);
+      }
+    }
+    if (['notices', 'backup', 'boardingTips'].includes(key)) {
+      updateNextService();
+      if ($('timetable-dialog').open && state.timetableHistory.length) loadTimetable(state.timetableHistory.at(-1));
+    }
+  }
+
+  function initSettings() {
+    const dialog = $('settings');
+    $('open-settings').addEventListener('click', () => dialog.showModal());
+    $('close-settings').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('change', event => {
+      if (event.target.dataset.setting) setSetting(event.target.dataset.setting, event.target.checked, false);
+    });
+    dialog.querySelectorAll('[data-settings-icon]').forEach(label => {
+      label.prepend($(label.dataset.settingsIcon).querySelector('svg').cloneNode(true));
+    });
+    syncSettings();
+    if (settings.phones) togglePhones(false);
+    if (settings.toilets) toggleToilets(false);
+    if (settings.notices) loadStopNotices();
+  }
+
+  function loadStopNotices() {
+    if (!noticeAsset || noticeRequest) return;
+    noticeRequest = fetch(noticeAsset).then(response => {
+      if (!response.ok) throw new Error('Notices unavailable');
+      return response.json();
+    }).then(notices => {
+      if (!Array.isArray(notices)) throw new Error('Invalid notices');
+      stopNotices = notices;
+      if (!settings.notices) return;
+      if (state.nearbyBusData) {
+        state.nearbyRenderKey = '';
+        renderNearbyBus(state.nearbyBusData);
+      }
+      updateNextService();
+      if ($('timetable-dialog').open && state.timetableHistory.length) loadTimetable(state.timetableHistory.at(-1));
+    }).catch(() => { noticeRequest = null; });
+  }
+
+  function matchingStopNotices(stop, at, route) {
+    if (!settings.notices || !stop) return [];
+    return stopNotices.filter(notice => notice.stop === String(stop) && timeValue(notice.starts) <= at
+      && at < timeValue(notice.ends) && (!route || notice.routes.includes(String(route))) && /^\d+$/.test(notice.source));
+  }
+
+  function appendStopNotices(container, stop, at = Date.now(), route = '') {
+    for (const notice of matchingStopNotices(stop, at, route)) {
+      const card = make('span', 'rider-note rider-notice');
+      const link = make('a', '', 'Official notice ↗');
+      link.href = `https://www.transperth.wa.gov.au/Service-Updates/Bus-Updates/Bus-Update-Details/${notice.source}`;
+      link.target = '_blank'; link.rel = 'noopener noreferrer';
+      card.append(document.createTextNode(`Temporary stop · Routes ${notice.routes.join(', ')}. ${notice.directions} `), link);
+      container.append(card);
+    }
+  }
+
+  function appendBoardingTip(container, leg) {
+    if (!settings.boardingTips || leg.mode !== 'bus' || state.journeyMode !== 'timetable') return;
+    const label = String(leg.routeName || '');
+    if (/Perth Busport/i.test(leg.from?.name || '')) {
+      container.append(make('span', 'rider-note', 'Perth Busport assigns stands 2–5 minutes before departure. Check the station screens.'));
+    }
+    if (/\bCAT\b/i.test(label) || label === '292') {
+      container.append(make('span', 'rider-note', label === '292' ? 'Free Route 292 shuttle between Redcliffe Station and airport terminals T3/T4.' : 'Free CAT bus · no ticket or tag required.'));
+    }
+  }
+
+  function appendDepartureCheck(container, leg) {
+    const query = settings.backup && state.journeyMode === 'timetable' && leg?.from?.id && leg?.to?.id && leg?.serviceDate
+      && timeValue(leg.departure) >= Date.now() ? { ...tripQuery(leg), from: leg.from.id, to: leg.to.id, boarding: leg.departure } : null;
+    const key = query ? JSON.stringify(query) : '';
+    if (key !== backupCheck?.key) {
+      backupCheck?.controller.abort();
+      backupCheck = null;
+      if (query) {
+        const check = { key, controller: new AbortController(), result: null };
+        backupCheck = check;
+        api('later-departure', query, check.controller.signal).then(result => {
+          if (backupCheck !== check) return;
+          check.result = result;
+          updateNextService();
+        }).catch(() => {});
+      }
+    }
+    const result = backupCheck?.result;
+    if (!result?.checked) return;
+    const text = result.departure
+      ? `Later on this route between these stops · ${journeyClock(result.departure)}${result.arrangement ? ' · booking or driver arrangement may be required' : ''}`
+      : 'Last scheduled ride on this route between these stops for this service day.';
+    const note = make('span', 'rider-note', text);
+    if (result.tripId) note.append(timetableButton('View later service', tripQuery({ tripId: result.tripId, serviceDate: leg.serviceDate })));
+    container.append(note);
+  }
 
   function message(text, error = false) {
     $('message').textContent = text || '';
@@ -145,7 +275,11 @@
       const next = nextLeg();
       const duration = Number(state.selected.duration) || (timeValue(state.selected.arrival) - timeValue(state.selected.departure)) / 1000;
       $('launcher-title').textContent = next ? `${next.routeName} · your next ${next.mode}` : 'Your walking journey';
-      $('launcher-detail').textContent = `${minutes(duration)} min · Route & timetable`;
+      const leg = nextLeg();
+      const hasNotice = leg?.mode === 'bus' && matchingStopNotices(leg.from?.id, timeValue(leg.departure), leg.routeName).length > 0;
+      const lastRide = backupCheck?.result?.checked && !backupCheck.result.departure;
+      $('launcher-detail').textContent = hasNotice ? 'Temporary boarding stop · tap for details'
+        : lastRide ? 'Last scheduled ride for this leg · tap for details' : `${minutes(duration)} min · Route & timetable`;
     } else {
       $('launcher-title').textContent = state.destination ? state.destination.name : 'Where are you heading?';
       $('launcher-detail').textContent = state.destination ? 'Find a ride' : '';
@@ -503,6 +637,7 @@
         container.append(list);
         if (!data.stops.length) container.append(make('p', 'timetable-empty', 'No stop times are available for this service.'));
       } else {
+        appendStopNotices(container, data.stop?.id || query.stop);
         const departures = Array.isArray(data.departures) ? data.departures : [];
         if (!departures.length) container.append(make('p', 'timetable-empty', 'No scheduled departures in the next six hours. Try another nearby stop.'));
         departures.forEach(departure => {
@@ -715,7 +850,7 @@
 
   function nearbyBusEnabled() {
     const p = state.userLocation;
-    return !state.selected && state.locationConsent && p && p.accuracy !== null && p.accuracy <= 80
+    return settings.nearby && !state.selected && state.locationConsent && p && p.accuracy !== null && p.accuracy <= 80
       && Date.now() - p.timestamp < 60000;
   }
 
@@ -900,6 +1035,7 @@
     if (!state.nearbyAreaLayers) state.nearbyAreaLayers = L.layerGroup().addTo(map);
     state.nearbyAreaLayers.clearLayers();
     const context = data.onboard, bus = data.departure, card = $('nearby-bus'); card.replaceChildren(); card.hidden = false;
+    appendStopNotices(card, data.stop?.id, timeValue(bus?.departure) || Date.now(), bus?.routeName);
     document.body.classList.add('has-nearby-bus');
     document.body.classList.toggle('nearby-focused', Boolean(state.nearbyFocused || state.onboard));
     drawNetworkLines();
@@ -997,7 +1133,7 @@
   }
 
   async function fetchNearbyBus(force = false) {
-    if (!map || document.hidden) return;
+    if (!map || document.hidden || !settings.nearby) return;
     if (!state.selected && state.locationConsent && state.userLocation && Date.now() - state.userLocation.timestamp > 45000 && navigator.geolocation && !state.nearbyGpsRefresh) {
       state.nearbyGpsRefresh = true;
       navigator.geolocation.getCurrentPosition(position => { state.nearbyGpsRefresh = false; updateUserLocation(position); }, error => { state.nearbyGpsRefresh = false; handleLocationError(error); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
@@ -1189,11 +1325,14 @@
       autoPanPaddingBottomRight: L.point(70, isMobile() ? 180 : 45) };
   }
 
-  function toiletPopup(toilet, metadata, details = false) {
+  const toiletHoursUnknown = toilet => toilet.hours === 'Hours not supplied';
+
+  function toiletPopup(toilet, metadata, details = false, unknown = toiletHoursUnknown(toilet)) {
     const popup = make('div', 'toilet-popup');
     popup.append(make('strong', '', toilet.name), make('span', '', toilet.address || toilet.type));
     if (toilet.listedClosed) popup.append(make('strong', 'toilet-closed', 'Listed as closed by the source'));
-    popup.append(make('span', 'toilet-hours', `Published hours: ${toilet.hours}`));
+    if (unknown) popup.append(make('span', 'toilet-hours toilet-unknown-label', 'Hours unknown · check before visiting'));
+    if (!toiletHoursUnknown(toilet)) popup.append(make('span', 'toilet-hours', `Published hours: ${toilet.hours}`));
     if (toilet.amenities?.length) popup.append(make('span', '', toilet.amenities.join(' · ')));
     for (const note of toilet.notes || []) popup.append(make('span', '', `${note.label}: ${note.text}`));
     if (toilet.operator) popup.append(make('span', '', `Managed by ${toilet.operator}`));
@@ -1209,7 +1348,7 @@
     const controller = new AbortController(); state.toiletDetailController = controller;
     try {
       const data = await api('toilet', { id: toilet.id }, controller.signal);
-      if (state.toiletsEnabled && marker.isPopupOpen() && data.toilet) marker.setPopupContent(toiletPopup(data.toilet, data, true));
+      if (state.toiletsEnabled && marker.isPopupOpen() && data.toilet) marker.setPopupContent(toiletPopup(data.toilet, data, true, toiletHoursUnknown(toilet) || toiletHoursUnknown(data.toilet)));
     } catch (error) {
       if (error.name === 'AbortError') return;
       const node = marker.getPopup()?.getElement()?.querySelector('.toilet-detail-state');
@@ -1222,6 +1361,7 @@
     if (!state.toiletLayers) state.toiletLayers = L.layerGroup().addTo(map);
     const zoom = map.getZoom(), groups = new Map(), retained = new Set();
     for (const toilet of state.toilets) {
+      if (!settings.unknownToilets && toiletHoursUnknown(toilet)) continue;
       const point = map.project([toilet.lat, toilet.lon], zoom);
       const key = zoom < 16 ? `cluster:${Math.floor(point.x / 55)}:${Math.floor(point.y / 55)}` : `location:${toilet.lat.toFixed(5)}:${toilet.lon.toFixed(5)}`;
       if (!groups.has(key)) groups.set(key, []); groups.get(key).push(toilet);
@@ -1230,13 +1370,17 @@
       retained.add(key);
       const clustered = items.length > 1;
       const lat = items.reduce((sum, t) => sum + t.lat, 0) / items.length, lon = items.reduce((sum, t) => sum + t.lon, 0) / items.length;
-      const symbol = make('div', 'toilet-marker-body', clustered ? `WC ${items.length}` : 'WC');
-      const markerIcon = L.divIcon({ html: symbol, className: clustered ? 'toilet-cluster' : 'toilet-marker', iconSize: [44, 44], iconAnchor: [22, 22] });
+      const unknownCount = items.filter(toiletHoursUnknown).length;
+      const symbol = make('div', 'toilet-marker-body', clustered ? `WC ${items.length}${unknownCount ? ' ?' : ''}` : unknownCount ? 'WC?' : 'WC');
+      const markerClass = clustered ? 'toilet-cluster' : 'toilet-marker';
+      const markerIcon = L.divIcon({ html: symbol, className: unknownCount ? `${markerClass} toilet-unknown` : markerClass, iconSize: [44, 44], iconAnchor: [22, 22] });
       let marker = state.toiletMarkers.get(key);
-      const signature = items.map(t => t.id).sort().join(',');
+      const signature = items.map(t => `${t.id}:${toiletHoursUnknown(t)}`).sort().join(',');
       if (marker && marker.toiletSignature !== signature) { state.toiletLayers.removeLayer(marker); state.toiletMarkers.delete(key); marker = null; }
       if (!marker) {
-        marker = L.marker([lat, lon], { icon: markerIcon, bubblingMouseEvents: false, zIndexOffset: 1200, title: clustered ? `${items.length} toilet locations · ${zoom < 16 ? 'zoom to view' : 'choose facility'}` : items[0].name }).addTo(state.toiletLayers);
+        const label = clustered ? `${items.length} toilet locations · ${zoom < 16 ? 'zoom to view' : 'choose facility'}` : items[0].name;
+        const title = unknownCount ? `${label} · ${clustered ? `${unknownCount} with hours unknown` : 'hours unknown'}` : label;
+        marker = L.marker([lat, lon], { icon: markerIcon, bubblingMouseEvents: false, zIndexOffset: 1200, title }).addTo(state.toiletLayers);
         marker.toiletSignature = signature;
         state.toiletMarkers.set(key, marker);
         if (clustered && zoom < 16) marker.on('click', () => { pauseMapFollowing(); map.fitBounds(L.latLngBounds(items.map(t => [t.lat, t.lon])).pad(.15), { padding: [55, 150], maxZoom: 18 }); });
@@ -1244,7 +1388,7 @@
           const choices = () => {
             const box = make('div', 'toilet-popup'); box.append(make('strong', '', 'Toilet facilities at this location'));
             for (const toilet of items) {
-              const button = make('button', 'nearby-action', toilet.name); button.type = 'button';
+              const button = make('button', 'nearby-action', toiletHoursUnknown(toilet) ? `${toilet.name} · hours unknown` : toilet.name); button.type = 'button';
               button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); marker.setPopupContent(toiletPopup(toilet, state.toiletMetadata)); loadToiletDetails(marker, toilet); }); box.append(button);
             }
             return box;
@@ -1277,26 +1421,42 @@
       const data = await api('toilets', { bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(',') }, controller.signal);
       if (!state.toiletsEnabled || request !== state.toiletRequest) return;
       state.toiletMetadata = data;
-      state.toilets = (data.toilets || []).filter(t => /^\d+$/.test(String(t.id)) && Number.isFinite(t.lat) && Number.isFinite(t.lon));
+      state.toilets = data.stale ? [] : (data.toilets || []).filter(t => !t.listedClosed && /^\d+$/.test(String(t.id)) && Number.isFinite(t.lat) && Number.isFinite(t.lon));
       renderToilets();
-      $('map-toilets').title = `${state.toilets.length} nearby toilet locations · ${toiletFreshness(data)}`;
-      $('toilet-count').hidden = false; $('toilet-count').textContent = String(state.toilets.length);
-      if (announce || data.stale) mapToast(data.stale ? 'Toilets: showing saved data · live refresh unavailable' : `${state.toilets.length} nearby toilet locations · live source, cached up to 2 min${data.limited ? ' · pan or zoom for more' : ''}`);
+      const summary = updateToiletControl();
+      if (announce || data.stale) mapToast(data.stale ? 'Toilet pins hidden · opening status unavailable' : `${summary}${settings.unknownToilets && state.toilets.some(toiletHoursUnknown) ? ' · Amber WC? pins indicate unknown hours' : ''}${data.limited ? ' · pan or zoom for more' : ''}`);
     } catch (error) {
       if (error.name === 'AbortError' || !state.toiletsEnabled || request !== state.toiletRequest) return;
-      if (state.toiletMetadata) { state.toiletMetadata.stale = true; renderToilets(); }
+      state.toilets = [];
+      if (state.toiletMetadata) state.toiletMetadata.stale = true;
+      renderToilets();
+      $('toilet-count').hidden = true;
       $('map-toilets').title = 'Public toilets · source unavailable';
-      mapToast('Toilet source unavailable. Saved locations, if shown, may be out of date.', true, { label: 'Retry', run: () => fetchToilets(true) });
+      mapToast('Toilet pins hidden · opening status unavailable', true, { label: 'Retry', run: () => fetchToilets(true) });
     }
   }
 
-  function toggleToilets() {
+  function updateToiletControl() {
+    const unknownCount = state.toilets.filter(toiletHoursUnknown).length;
+    const openCount = state.toilets.length - unknownCount;
+    const summary = `${openCount} listed as open${settings.unknownToilets ? ` · ${unknownCount} with unknown hours` : ''}`;
+    if (state.toiletsEnabled && state.toiletMetadata) {
+      $('map-toilets').title = state.toiletMetadata.stale ? 'Public toilets · source unavailable' : summary;
+      $('toilet-count').hidden = state.toiletMetadata.stale;
+      $('toilet-count').textContent = String(openCount + (settings.unknownToilets ? unknownCount : 0));
+    }
+    return summary;
+  }
+
+  function toggleToilets(announce) {
     state.toiletsEnabled = !state.toiletsEnabled;
     $('map-toilets').setAttribute('aria-pressed', String(state.toiletsEnabled));
     $('map-toilets').setAttribute('aria-label', state.toiletsEnabled ? 'Hide public toilets' : 'Show public toilets');
-    if (state.toiletsEnabled) fetchToilets(true);
+    if (state.toiletsEnabled) fetchToilets(announce);
     else {
       state.toiletRequest++;
+      state.toilets = [];
+      state.toiletMetadata = null;
       if (state.toiletController) state.toiletController.abort();
       if (state.toiletDetailController) state.toiletDetailController.abort();
       clearTimeout(state.toiletMoveTimer);
@@ -1397,10 +1557,10 @@
     }
   }
 
-  function togglePhones() {
+  function togglePhones(announce) {
     state.phonesEnabled = !state.phonesEnabled;
     $('map-phones').setAttribute('aria-pressed', String(state.phonesEnabled));
-    if (state.phonesEnabled) fetchPhones(true);
+    if (state.phonesEnabled) fetchPhones(announce);
     else {
       state.phoneRequest++;
       if (state.phonesController) state.phonesController.abort();
@@ -1614,7 +1774,7 @@
   }
 
   function maybeAutoGuidance() {
-    if (!state.selected || state.guidance || state.pickField || state.addressEditField || !state.userLocation || !state.locationConsent || document.hidden) return;
+    if (!settings.autoTransfer || !state.selected || state.guidance || state.pickField || state.addressEditField || !state.userLocation || !state.locationConsent || document.hidden) return;
     const point = state.userLocation;
     const age = Date.now() - point.timestamp;
     if (!Number.isFinite(point.accuracy) || point.accuracy > 80 || age < 0 || age > 60000) return;
@@ -2604,6 +2764,7 @@
     const leg = nextLeg();
     state.nextTrip = leg ? String(leg.tripId) : null;
     if (!state.selected || !leg) {
+      appendDepartureCheck(container, null);
       container.hidden = true;
       return;
     }
@@ -2625,6 +2786,10 @@
     const isVisible = Boolean(approachVehicle()) || state.vehicles.some(vehicle => String(vehicle.tripId) === String(leg.tripId));
     const footnote = state.status && state.status.mode === 'demo' ? 'Demo only. Vehicle movement and journey times are illustrative.' : (isVisible ? 'Bright marker = your service. Other vehicles on this line stay visible. Positions are estimates.' : 'Other vehicles on your line stay visible. Your service marker appears while the trip is running.');
     container.append(heading, main, timetableButton('View timetable', tripQuery(leg), 'next-timetable'), make('div', 'next-footnote', footnote));
+    if (state.journeyMode === 'timetable' && leg.mode === 'bus') appendStopNotices(container, leg.from?.id, timeValue(leg.departure), leg.routeName);
+    appendBoardingTip(container, leg);
+    appendDepartureCheck(container, leg);
+    updateLauncher();
   }
 
   function clearJourney(showMessage = true) {
@@ -3023,8 +3188,9 @@
     }));
     $('use-location').addEventListener('click', locate);
     $('map-locate').addEventListener('click', locate);
-    $('map-phones').addEventListener('click', togglePhones);
-    $('map-toilets').addEventListener('click', toggleToilets);
+    $('map-phones').addEventListener('click', () => setSetting('phones', !settings.phones));
+    $('map-toilets').addEventListener('click', () => setSetting('toilets', !settings.toilets));
+    initSettings();
     $('station-browse-toggle').addEventListener('click', () => {
       const station = state.stationBrowseCandidate;
       if (!station || state.selected || state.guidance || state.pickField) return;
@@ -3056,6 +3222,7 @@
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
         fetchVehicles(); loadStatus(); startLocationWatch(); fetchApproach(); fetchNearbyBus(true); fetchToilets();
+        if (settings.notices) loadStopNotices();
         if (!state.routeCatalog) { state.routeRetryCount = 0; refreshRouteCatalog(); }
       } else {
         stopLocationWatch(); clearNearbyBus(); clearTimeout(state.routeRetryTimer);
@@ -3099,6 +3266,8 @@
 
   window.Nextstop = {
     getMap: () => map,
+    settingEnabled: key => settings[key],
+    setSetting,
     styleRoute,
     searchPreferences,
     choosePlace: place => {

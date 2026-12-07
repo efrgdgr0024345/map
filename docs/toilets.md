@@ -1,7 +1,9 @@
 # Live public toilet layer
 
 The **WC pin beside the map zoom controls** queries the Australian Government
-[National Public Toilet Map](https://toiletmap.gov.au/). It is off until selected.
+[National Public Toilet Map](https://toiletmap.gov.au/). It is off until selected. Pins show facilities the source lists as open at the
+query time in Perth, and amber **WC?** pins show facilities with unknown hours.
+Closed facilities are hidden. Clusters marked **?** include facilities with unknown hours.
 No key, account, paid map service or external JavaScript library is required.
 The app uses its existing Leaflet basemap; it does not copy the provider's map
 imagery, photos or branding.
@@ -11,7 +13,8 @@ imagery, photos or branding.
 The server calls the same public endpoints used by the source's web map:
 
 - `https://toiletmap.gov.au/api/AppAPI/GetFacilitysInBoundingBox` for nearby
-  locations and summary information around the displayed map centre.
+  locations and summary information around the displayed map centre. An open-now
+  lookup supplies open facilities and an unfiltered lookup supplies facilities with unknown hours.
 - `https://toiletmap.gov.au/api/AppAPI/GetFacilityFull/{numeric-id}` when a user
   opens a pin, for additional access, location, parking and other notes.
 
@@ -31,8 +34,8 @@ is no browser-persisted facility cache. While enabled and visible, the layer
 refreshes every two minutes and after map movement; opening a pin requests its
 current details through the same short cache. Toggle off cancels requests.
 
-An outage retains any saved records and labels them **Saved data · refresh
-unavailable**, with the original fetch date/time. The source is retried after a
+An outage hides the WC pins until opening status can be refreshed. Saved
+facility details can still be labelled **Saved data · refresh unavailable**. The source is retried after a
 30-second failure backoff. A source-fetch time indicates retrieval, not when a
 facility was last inspected. No fetch failure can fabricate an empty successful
 response or an “open now” status. Cache entries are bounded to 256 files; a

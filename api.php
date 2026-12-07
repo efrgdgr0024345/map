@@ -156,6 +156,17 @@ try {
             if (strlen($from)>200 || strlen($to)>200 || strlen($trip)>200) { throw new InvalidArgumentException('Invalid transfer stop or service.'); }
             $result=App\TransferGuide::guide($from,$to,$trip!=='' ? $trip : null,isset($_GET['date']) ? (string)$_GET['date'] : null);
             break;
+        case 'later-departure':
+            if (!$service instanceof App\Transit) { $result=['checked'=>false]; break; }
+            $trip=(string)($_GET['trip'] ?? ''); $date=(string)($_GET['date'] ?? '');
+            $from=(string)($_GET['from'] ?? ''); $to=(string)($_GET['to'] ?? '');
+            $boarding=(string)($_GET['boarding'] ?? '');
+            if ($trip==='' || $from==='' || $to==='' || max(strlen($trip),strlen($from),strlen($to))>200
+                || !preg_match('/^[0-9]{8}$/D',$date) || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/D',$boarding)) {
+                throw new InvalidArgumentException('Invalid service or stop information.');
+            }
+            $result=$service->laterDeparture($trip,$date,$from,$to,App\GoogleCalendar::dateTime($boarding));
+            break;
         case 'timetable':
             $stop=trim((string)($_GET['stop'] ?? '')); $trip=trim((string)($_GET['trip'] ?? ''));
             if (strlen($stop)>200 || strlen($trip)>200) { throw new InvalidArgumentException('Invalid stop or service.'); }

@@ -17,21 +17,25 @@ try{
  check(Toilets::normalize(array_merge($raw,['C'=>true]))['listedClosed'],'source closure flag is retained');
  check(Toilets::normalize(array_merge($raw,['LA'=>200]))===null,'invalid coordinates are rejected');
  $calls=0;$params=[];
- $fetch=static function($kind,$arg)use(&$calls,&$params,$raw){$calls++;$params=$arg;return ['Ct'=>1,'Facilitys'=>[$raw],'Msg'=>null];};
+ $fetch=static function($kind,$arg)use(&$calls,&$params,$raw){$calls++;$params[]=$arg;return ['Ct'=>5,'Facilitys'=>[$raw,
+     array_replace($raw,['ID'=>124,'O'=>'CLOSED: Mon-Fri 8am-6pm']),
+     array_replace($raw,['ID'=>125,'O'=>'']),
+     array_replace($raw,['ID'=>126,'C'=>true]),
+     ...($arg['openNow']==='false' ? [array_replace($raw,['ID'=>127]), array_replace($raw,['ID'=>128,'O'=>'OPEN: Hours not supplied'])] : [])],'Msg'=>null];};
  $bbox=[115.85,-31.96,115.87,-31.94];$d=Toilets::inBounds($bbox,$fetch);
- check(count($d['toilets'])===1&&!$d['stale']&&$calls===1,'live provider result is returned and saved with fetch time');
- check($params['openNow']==='false'&&$params['enforcePrefs']==='false','source query includes closed and restricted facilities rather than hiding their status');
- check(Toilets::inBounds($bbox,$fetch)['updatedAt']===$d['updatedAt']&&$calls===1,'repeat requests reuse the two-minute cache');
- check(Toilets::inBounds([120,-31.96,121,-31.94],$fetch)['toilets']===[]&&$calls===1,'outside coverage does not call the provider');
+ check(array_column($d['toilets'],'id')===['123','125','128']&&!$d['stale']&&$calls===2,'returns open and unknown facilities while hiding known-hours facilities omitted by open-now and flagged closures');
+ check(array_column($params,'openNow')===['true','false']&&array_column($params,'enforcePrefs')===['false','false'],'source queries open and unfiltered facilities without extra amenity filters');
+ check(Toilets::inBounds($bbox,$fetch)['updatedAt']===$d['updatedAt']&&$calls===2,'repeat requests reuse the two-minute cache');
+ check(Toilets::inBounds([120,-31.96,121,-31.94],$fetch)['toilets']===[]&&$calls===2,'outside coverage does not call the provider');
  $files=glob(APP_VAR.'/toilets/area-*.php');$cache=$files[0];$guard="<?php http_response_code(404); exit; ?>\n";
  $record=json_decode(substr(file_get_contents($cache),strlen($guard)),true);$record['fetchedAt']=time()-121;file_put_contents($cache,$guard.json_encode($record));
  $failed=0;$fail=static function()use(&$failed){$failed++;throw new RuntimeException('fixture outage');};
- $stale=Toilets::inBounds($bbox,$fail);check($stale['stale']&&count($stale['toilets'])===1,'provider outage retains saved data and labels it stale');
+ $stale=Toilets::inBounds($bbox,$fail);check($stale['stale']&&$stale['toilets']===[],'provider outage withholds saved opening statuses');
  Toilets::inBounds($bbox,$fail);check($failed===1,'failed provider requests use a retry backoff');
  foreach(glob(APP_VAR.'/toilets/*-status.php') as $status)unlink($status);
  $changed=static fn()=>['Ct'=>1,'Facilitys'=>[array_merge($raw,['O'=>'CLOSED: 9am-4pm','C'=>true])],'Msg'=>null];
  $updated=Toilets::inBounds($bbox,$changed);
- check(!$updated['stale']&&$updated['toilets'][0]['hours']==='9am-4pm'&&$updated['toilets'][0]['listedClosed'],'expired cache refreshes changed hours and closure state from the provider');
+ check(!$updated['stale']&&$updated['toilets']===[],'expired cache removes a newly closed facility');
  check(str_starts_with(file_get_contents($cache),$guard)&&((fileperms($cache)&0777)===0600),'public-data cache is PHP guarded and owner-only');
  $detailCalls=0;$details=static function($kind,$id)use(&$detailCalls,$raw){$detailCalls++;return ['Info'=>$raw,'Extras'=>['AdNt'=>'By entrance','OhNt'=>'Public holidays vary','AceNt'=>'Ask staff for key','PT'=>'Test Council','PP2'=>'08 1234 5678']];};
  $detail=Toilets::detail('123',$details);check(count($detail['toilet']['notes'])===3&&$detail['toilet']['operator']==='Test Council','detail API adds published location, hours, access notes and operator');

@@ -1,0 +1,111 @@
+/** Settings, stop notices and later-departure UI through the real app with API fixtures. */
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const browser = await chromium.launch({
+  headless: true,
+  executablePath: process.env.CHROMIUM_BINARY || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
+});
+const base = process.env.BASE_URL || 'http://127.0.0.1:8080/';
+try {
+  for (const width of [320, 1366]) {
+    const context = await browser.newContext({ viewport: { width, height: 800 }, isMobile: width < 760, hasTouch: width < 760 });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const from = { id: '10496', name: 'Perth Busport Zone A', lat: -31.9505, lon: 115.8586 };
+    const to = { id: '10537', name: 'Fixture terminus', lat: -31.958, lon: 115.864 };
+    const departure = new Date(Date.now() + 20 * 60000).toISOString();
+    const arrival = new Date(Date.now() + 30 * 60000).toISOString();
+    const later = new Date(Date.now() + 40 * 60000).toISOString();
+    const leg = { mode: 'bus', routeId: 'r503', routeName: '503', tripId: 'trip', serviceDate: '20261207', headsign: 'Fixture terminus', from, to, departure, arrival };
+    const journey = { id: 'journey', legs: [leg], departure, arrival, walkRouting: 'street' };
+    const toilets = [
+      { id: '123', name: 'Open toilet', lat: -31.9505, lon: 115.8586, hours: '24 hours', sourceUrl: 'https://toiletmap.gov.au/facility/123' },
+      { id: '124', name: 'Unknown hours toilet', lat: -31.9494, lon: 115.8596, hours: 'Hours not supplied', sourceUrl: 'https://toiletmap.gov.au/facility/124' }
+    ];
+    let backupCalls = 0;
+    await page.route('**/assets/stop-notices.json*', route => route.fulfill({ json: [
+      { stop: from.id, routes: ['503'], starts: '2026-01-01T00:00:00+08:00', ends: '2099-01-01T00:00:00+08:00', directions: 'Use the signed temporary stop.', source: '26379' },
+      { stop: from.id, routes: ['503'], starts: '2025-01-01T00:00:00+08:00', ends: '2025-12-31T00:00:00+08:00', directions: 'Expired notice.', source: '20000' },
+      { stop: from.id, routes: ['30'], starts: '2026-01-01T00:00:00+08:00', ends: '2099-01-01T00:00:00+08:00', directions: 'Different route.', source: '26388' }
+    ] }));
+    await page.route('**/api.php*', route => {
+      const query = new URL(route.request().url()).searchParams;
+      const action = query.get('action');
+      if (action === 'later-departure') {
+        assert.equal(query.get('from'), from.id);
+        assert.equal(query.get('to'), to.id);
+        backupCalls++;
+      }
+      const data = {
+        status: { mode: 'timetable', routeRevision: 'settings-fixture' },
+        routes: { revision: 'settings-fixture', lines: [] },
+        vehicles: { vehicles: [], stops: [], lines: [], generatedAt: new Date().toISOString() },
+        pois: { schemaVersion: 1, places: [] },
+        toilets: { toilets, updatedAt: new Date().toISOString(), stale: false },
+        plan: { mode: 'timetable', journeys: [journey] },
+        'later-departure': { checked: true, departure: later, tripId: 'later-trip' }
+      };
+      return route.fulfill({ json: data[action] || {} });
+    });
+    await page.route('**/assets/app.js*', async route => {
+      const response = await route.fetch();
+      const content = await response.text();
+      await route.fulfill({ response, body: content.replace('  init();', '  window.__settingsTest = { setPlace };\n  init();') });
+    });
+    await page.goto(base);
+    const open = page.getByRole('button', { name: 'Settings', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    const setting = name => dialog.locator(`[data-setting="${name}"]`);
+    await open.click();
+    assert.equal(await dialog.locator('[data-settings-icon] svg').count(), 3);
+    assert.ok(await setting('unknownToilets').isDisabled());
+    await setting('toilets').check();
+    await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 2);
+    await setting('unknownToilets').uncheck();
+    assert.equal(await page.locator('.toilet-marker.toilet-unknown').count(), 0);
+    assert.equal(await page.locator('.toilet-marker').count(), 1);
+    await setting('places').uncheck();
+    await page.keyboard.press('Escape');
+    assert.ok(await dialog.isHidden());
+    assert.equal(await page.locator('#map-pois').getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'true');
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 1);
+    await open.click();
+    assert.equal(await setting('places').isChecked(), false);
+    assert.equal(await setting('unknownToilets').isChecked(), false);
+    await dialog.getByRole('button', { name: 'Close settings' }).click();
+    await page.evaluate(({ from, to }) => {
+      window.__settingsTest.setPlace('origin', from);
+      window.__settingsTest.setPlace('destination', to);
+    }, { from, to });
+    const service = page.locator('#next-service');
+    await service.getByText(/Later on this route/).waitFor({ state: 'attached' });
+    if (width < 760) {
+      assert.match(await page.locator('#launcher-detail').textContent(), /Temporary boarding stop/);
+      await page.locator('#open-panel').click();
+    }
+    assert.ok(await service.getByText(/Later on this route/).isVisible());
+    assert.ok(await service.getByRole('button', { name: 'View later service' }).isVisible());
+    assert.equal(backupCalls, 1);
+    assert.match(await service.innerText(), /Use the signed temporary stop/);
+    assert.match(await service.innerText(), /assigns stands/);
+    assert.doesNotMatch(await service.innerText(), /Expired notice|Different route/);
+    if (width < 760) await page.locator('#close-panel').click();
+    await open.click();
+    await setting('notices').uncheck();
+    await setting('backup').uncheck();
+    await setting('boardingTips').uncheck();
+    assert.equal(await service.locator('.rider-note').count(), 0);
+    await dialog.getByRole('button', { name: 'Close settings' }).click();
+    assert.deepEqual(errors, []);
+    console.log(`PASS: ${width}px settings persistence, layer sync, scoped notices and journey aids`);
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}

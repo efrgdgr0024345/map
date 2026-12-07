@@ -4,7 +4,7 @@
  const map=window.Nextstop?.getMap(),toggle=document.getElementById('map-pois');if(!map||!toggle)return;
  const layer=L.layerGroup().addTo(map),make=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
  const colours={attraction:'#9c6538',museum:'#7551a7',park:'#508450',beach:'#187e9a',shopping:'#a2547d',venue:'#6d619b',library:'#627394',university:'#536c8e',transport:'#477e8a',landmark:'#8c723c'};
- let catalog=null,etag='',enabled=true,loadedAt=0,loading=null,popupOpen=false;
+ let catalog=null,etag='',enabled=window.Nextstop.settingEnabled('places'),loadedAt=0,loading=null,popupOpen=false;
  function text(value){return typeof value==='string'?value:''}
  function url(value){try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null}catch{return null}}
  function link(label,target){const a=make('a','poi-link',label);a.href=target;a.target='_blank';a.rel='noopener noreferrer';return a}
@@ -46,7 +46,12 @@
   });
  }
  async function load(){if(loading)return loading;loading=(async()=>{const response=await fetch('api.php?action=pois',{cache:'no-store',headers:etag?{'If-None-Match':etag}:{}});if(response.status===304){loadedAt=Date.now();return}if(!response.ok)throw Error('Local places unavailable');const value=await response.json();if(value.schemaVersion!==1||!Array.isArray(value.places))throw Error('Invalid place catalogue');catalog=value;etag=response.headers.get('ETag')||'';loadedAt=Date.now();render()})().catch(()=>{toggle.title='Perth places are unavailable; click to retry'}).finally(()=>loading=null);return loading}
- toggle.addEventListener('click',()=>{map.closePopup();if(!catalog){load();return}enabled=!enabled;toggle.setAttribute('aria-pressed',String(enabled));toggle.setAttribute('aria-label',`${enabled?'Hide':'Show'} Perth places`);render();if(enabled&&Date.now()-loadedAt>300000)load()});
+ function setEnabled(value){
+  enabled=value;toggle.setAttribute('aria-pressed',String(enabled));
+  toggle.setAttribute('aria-label',`${enabled?'Hide':'Show'} Perth places`);
+  map.closePopup();render();if(enabled&&(!catalog||Date.now()-loadedAt>300000))load();
+ }
+ toggle.addEventListener('click',()=>window.Nextstop.setSetting('places',!enabled));
  map.on('popupopen',()=>popupOpen=true);map.on('popupclose',()=>{popupOpen=false;render()});map.on('moveend',render);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-loadedAt>300000)load()});
- window.NextstopPois={reload:load};load();
+ window.NextstopPois={reload:load,setEnabled};setEnabled(enabled);
 })();

@@ -1,0 +1,26 @@
+[
+  {
+    "stop": "10496",
+    "routes": ["503", "504", "513"],
+    "starts": "2026-12-07T00:00:00+08:00",
+    "ends": "2026-12-28T00:00:00+08:00",
+    "directions": "For Murdoch Station, use the temporary stop 110 m in the direction of Prescott Drive.",
+    "source": "26379"
+  },
+  {
+    "stop": "10536",
+    "routes": ["503", "504", "505", "513"],
+    "starts": "2026-12-07T00:00:00+08:00",
+    "ends": "2026-12-28T00:00:00+08:00",
+    "directions": "Use the temporary stop 70 m in the direction of Fiona Wood Road.",
+    "source": "26379"
+  },
+  {
+    "stop": "11972",
+    "routes": ["30", "785"],
+    "starts": "2026-12-07T00:00:00+08:00",
+    "ends": "2026-12-22T00:00:00+08:00",
+    "directions": "Use the temporary stop 65 m in the direction of Paterson Street.",
+    "source": "26388"
+  }
+]

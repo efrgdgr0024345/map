@@ -43,6 +43,7 @@ jobs:
       - run: php tests/station_map.php
       - run: python3 tests/station_catalog.py
       - run: php tests/payphones.php
+      - run: php tests/toilets.php
       - run: php tests/loader_install.php
       - run: php tests/releases.php
       - run: php tests/loader_progress.php
@@ -102,6 +103,8 @@ jobs:
           else:
               raise SystemExit('The local test host failed to start.')
           PY
+      - run: node tests/browser-settings.mjs
+      - run: node tests/browser-toilets.mjs
       - run: node tests/browser-map-only.mjs
       - run: node tests/browser-nearby-onboard.mjs
       - run: node tests/browser-nearby-bus.mjs
