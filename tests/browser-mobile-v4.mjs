@@ -190,9 +190,9 @@ try {
   check((await page.locator('#gps-status').textContent()).includes('7'),'compact GPS status reflects the refined accuracy rather than the coarse fix');
 
   if (process.env.CORE_ONLY==='1') {
-    const controls=await page.locator('#map-phones').boundingBox();
+    const controls=await page.locator('#open-settings').boundingBox();
     const plus=await page.locator('#map-zoom-in').boundingBox();
-    check(controls.y<plus.y,'public-phone control is above the zoom buttons');
+    check(controls.y<plus.y,'Settings for public phones is above the zoom buttons');
     check(errors.length===0,'independent mobile controls and GPS flows have no JavaScript exceptions');
     await panel(page,false);
     const card=await page.locator('.network-card').boundingBox();
@@ -242,12 +242,14 @@ try {
     console.log('LIMITATION: selected actual service phase is '+approach.phase+'; a live approaching-line pulse was not exercised.');
   }
 
-  const controls=await page.locator('#map-phones').boundingBox();
+  const controls=await page.locator('#open-settings').boundingBox();
   const plus=await page.locator('#map-zoom-in').boundingBox();
-  check(controls.y<plus.y,'public-phone control is above the zoom buttons');
+  check(controls.y<plus.y,'Settings for public phones is above the zoom buttons');
   const phoneJourney=await page.locator('.journey-option[aria-pressed="true"]').getAttribute('data-journey');
   const phoneResponse=page.waitForResponse(response=>new URL(response.url()).searchParams.get('action')==='phones',{ timeout:45000 });
-  await page.locator('#map-phones').click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.locator('[data-setting="phones"]').check();
+  await page.getByRole('button',{name:'Close settings'}).click();
   const phoneHttp=await phoneResponse;
   const phones=await phoneHttp.json();
   const unavailablePhones=!phoneHttp.ok() || (phones.updatedAt===null && phones.stale===true);

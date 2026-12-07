@@ -21,8 +21,9 @@ try{for(const width of [320,390,1366]){
  await page.route('**/assets/app.js*',async route=>{const r=await route.fetch(),s=await r.text();await route.fulfill({response:r,body:s.replace('  init();','  window.__toiletTest={state,fetchToilets,renderToilets};\n  init();')});});
  await page.goto(base);await page.waitForFunction(()=>window.Nextstop?.getMap());
  check(calls===0,`${width}px toilet API stays idle until the WC toggle is enabled`);
- const button=page.getByRole('button',{name:'Show public toilets',exact:true});const rect=await button.boundingBox();check(rect.x>=0&&rect.y>=0&&rect.y+rect.height<=900,`${width}px WC toggle beside zoom controls is reachable`);
- await button.click();await page.waitForFunction(()=>document.querySelectorAll('.toilet-marker').length===2);
+ const settings=page.getByRole('button',{name:'Settings',exact:true});const rect=await settings.boundingBox();check(rect.x>=0&&rect.y>=0&&rect.y+rect.height<=900,`${width}px WC setting is reachable beside zoom controls`);
+ const enableToilets=async()=>{await settings.click();await page.locator('[data-setting="toilets"]').check();await page.getByRole('button',{name:'Close settings'}).click();};
+ await enableToilets();await page.waitForFunction(()=>document.querySelectorAll('.toilet-marker').length===2);
  check(await page.locator('#map-toilets').getAttribute('aria-pressed')==='true',`${width}px WC toggle shows the open and unknown facilities`);
  await page.locator('.toilet-marker:not(.toilet-unknown)').click();await page.waitForFunction(()=>document.querySelector('.toilet-popup')?.textContent.includes('Collect key from reception'));
  const text=await page.locator('.toilet-popup').innerText();check(text.includes('Mon-Fri 8am-8pm')&&text.includes('Accessible toilets')&&text.includes('Baby change')&&text.includes('Key required'),`${width}px popup includes published hours and useful facilities`);
@@ -51,8 +52,8 @@ try{for(const width of [320,390,1366]){
  check(await page.locator('.toilet-marker').count()===2,`${width}px a successful refresh restores open and unknown facilities`);
  mode='fail';await page.evaluate(()=>__toiletTest.fetchToilets());
  check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px failed refresh removes all pins`);
- await page.locator('#map-toilets').click();check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px toggle removes toilet pins without changing journey state`);
- mode='slow';await page.locator('#map-toilets').click();await page.locator('#map-toilets').click();await page.waitForTimeout(400);
+ await page.locator('#map-toilets').click();check(await page.locator('.toilet-marker,.toilet-cluster').count()===0&&await page.locator('#map-toilets').isHidden(),`${width}px toggle removes toilet pins without changing journey state`);
+ mode='slow';await enableToilets();await page.locator('#map-toilets').click();await page.waitForTimeout(400);
  check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px a delayed result cannot restore a disabled layer`);
  check(errors.length===0,`${width}px no JavaScript exceptions`);await context.close();
 }console.log(`\n${checks} toilet overlay browser checks passed. Disclosed API fixtures.`);}finally{await browser.close();}

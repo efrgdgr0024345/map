@@ -203,7 +203,9 @@ async function verifyPhones(page) {
   await page.evaluate(()=>{__v5Map.setView([-31.9523,115.8613],13,{animate:false});});
   await settleMap(page);
   const responsePromise=page.waitForResponse(response=>new URL(response.url()).searchParams.get('action')==='phones',{timeout:45000});
-  await page.locator('#map-phones').tap();
+  await page.getByRole('button',{name:'Settings',exact:true}).tap();
+  await page.locator('[data-setting="phones"]').check();
+  await page.getByRole('button',{name:'Close settings'}).tap();
   const response=await responsePromise,data=await response.json();
   if(!response.ok() || !data.phones?.length || data.stale) {
     limitations.push(`Actual Telstra phone locations are UNRUN: ${data.error||data.message||'provider returned no current visible sites'}.`);

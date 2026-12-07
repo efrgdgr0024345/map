@@ -27,6 +27,9 @@ try {
       { id: '124', name: 'Unknown hours toilet', lat: -31.9494, lon: 115.8596, hours: 'Hours not supplied', sourceUrl: 'https://toiletmap.gov.au/facility/124' }
     ];
     let backupCalls = 0;
+    if (width === 1366) await page.addInitScript(() => {
+      if (!localStorage.getItem('nextstop-settings-v1')) localStorage.setItem('nextstop-settings-v1', JSON.stringify({ unknownToilets: true }));
+    });
     await page.route('**/assets/stop-notices.json*', route => route.fulfill({ json: [
       { stop: from.id, routes: ['503'], starts: '2026-01-01T00:00:00+08:00', ends: '2099-01-01T00:00:00+08:00', directions: 'Use the signed temporary stop.', source: '26379' },
       { stop: from.id, routes: ['503'], starts: '2025-01-01T00:00:00+08:00', ends: '2025-12-31T00:00:00+08:00', directions: 'Expired notice.', source: '20000' },
@@ -46,6 +49,7 @@ try {
         vehicles: { vehicles: [], stops: [], lines: [], generatedAt: new Date().toISOString() },
         pois: { schemaVersion: 1, places: [] },
         toilets: { toilets, updatedAt: new Date().toISOString(), stale: false },
+        phones: { phones: [{ id: 'p1', name: 'Fixture phone', lat: -31.9505, lon: 115.8587, phoneCount: 1 }], updatedAt: new Date().toISOString(), source: 'Telstra' },
         plan: { mode: 'timetable', journeys: [journey] },
         'later-departure': { checked: true, departure: later, tripId: 'later-trip' }
       };
@@ -60,29 +64,53 @@ try {
     const open = page.getByRole('button', { name: 'Settings', exact: true });
     const dialog = page.getByRole('dialog', { name: 'Settings' });
     const setting = name => dialog.locator(`[data-setting="${name}"]`);
+    assert.ok(await page.locator('#map-toilets').isHidden());
+    assert.ok(await page.locator('#map-phones').isHidden());
+    assert.ok(await page.locator('#map-showers').isHidden());
     await open.click();
-    assert.equal(await dialog.locator('[data-settings-icon] svg').count(), 3);
+    assert.equal(await dialog.locator('[data-settings-icon] svg').count(), 4);
     const panelBounds = await dialog.boundingBox();
     const mapOnlyBounds = await dialog.getByRole('button', { name: 'Map only — hide controls' }).boundingBox();
     assert.ok(mapOnlyBounds.x >= panelBounds.x && mapOnlyBounds.x + mapOnlyBounds.width <= panelBounds.x + panelBounds.width);
     assert.ok(mapOnlyBounds.y + mapOnlyBounds.height < (await setting('places').boundingBox()).y);
 
-    assert.ok(await setting('unknownToilets').isDisabled());
+    assert.ok(await setting('openToiletsOnly').isDisabled());
     await setting('toilets').check();
     await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 2);
-    await setting('unknownToilets').uncheck();
+    await setting('openToiletsOnly').check();
     assert.equal(await page.locator('.toilet-marker.toilet-unknown').count(), 0);
     assert.equal(await page.locator('.toilet-marker').count(), 1);
     await setting('places').uncheck();
+    await setting('phones').check();
+    await page.waitForFunction(() => document.querySelectorAll('.phone-marker').length === 1);
+    await setting('phones').uncheck();
+    assert.ok(await page.locator('#map-phones').isHidden());
+    assert.equal(await page.locator('.phone-marker, .phone-cluster').count(), 0);
+    await setting('showers').check();
+    await page.waitForFunction(() => document.querySelectorAll('.shower-marker').length === 5);
+    assert.ok(await setting('toilets').isChecked());
+    assert.equal(await page.locator('.toilet-marker').count(), 1);
+    await dialog.getByText('Find a shower', { exact: true }).click();
+    await dialog.getByRole('button', { name: /Ruah Engagement Hub/ }).click();
+    const shower = page.locator('.shower-popup');
+    await shower.getByText('247 James Street, Northbridge').waitFor();
+    assert.match(await shower.innerText(), /aged 20 and over/);
+    assert.equal(await shower.getByRole('link', { name: 'Check with the service ↗' }).getAttribute('href'), 'https://ruah.org.au/services-support/housing-and-homelessness/ruah-engagement-hub/');
+    await page.locator('.leaflet-popup-close-button').click();
+    await open.click();
+    await setting('showers').uncheck();
+    assert.equal(await page.locator('.shower-marker').count(), 0);
+    assert.ok(await page.locator('#map-showers').isHidden());
     await page.keyboard.press('Escape');
     assert.ok(await dialog.isHidden());
     assert.equal(await page.locator('#map-pois').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.locator('#map-pois').isHidden());
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 1);
     await open.click();
     assert.equal(await setting('places').isChecked(), false);
-    assert.equal(await setting('unknownToilets').isChecked(), false);
+    assert.equal(await setting('openToiletsOnly').isChecked(), true);
     await dialog.getByRole('button', { name: 'Close settings' }).click();
     await page.evaluate(({ from, to }) => {
       window.__settingsTest.setPlace('origin', from);

@@ -31,14 +31,16 @@
     return svg;
   };
   const settingsKey = 'nextstop-settings-v1';
-  const settings = { places: true, phones: false, toilets: false, unknownToilets: true,
+  const settings = { places: true, phones: false, toilets: false, openToiletsOnly: false, showers: false,
     nearby: true, autoTransfer: true, notices: true, backup: true, boardingTips: true };
   try {
     const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
     for (const key of Object.keys(settings)) if (typeof saved?.[key] === 'boolean') settings[key] = saved[key];
+    if (typeof saved?.openToiletsOnly !== 'boolean' && typeof saved?.unknownToilets === 'boolean') settings.openToiletsOnly = !saved.unknownToilets;
   } catch {}
   const noticeAsset = document.currentScript?.dataset.stopNotices;
-  let stopNotices = [], noticeRequest, backupCheck;
+  const showerAsset = document.currentScript?.dataset.showers;
+  let stopNotices = [], noticeRequest, backupCheck, showerRequest, showerLayers;
 
   const state = {
     mapOnly: false, mapOnlyDialogs: [], mapOnlyClosedDialogs: new WeakMap(), mapOnlyFocus: null,
@@ -77,7 +79,14 @@
 
   function syncSettings() {
     for (const input of $('settings').querySelectorAll('[data-setting]')) input.checked = settings[input.dataset.setting];
-    $('settings').querySelector('[data-setting="unknownToilets"]').disabled = !settings.toilets;
+    $('settings').querySelector('[data-setting="openToiletsOnly"]').disabled = !settings.toilets;
+    $('show-shower-locations').hidden = !settings.showers;
+    for (const button of document.querySelectorAll('[data-layer-setting]')) {
+      const enabled = settings[button.dataset.layerSetting];
+      if (!enabled && document.activeElement === button) $('open-settings').focus({ preventScroll: true });
+      button.hidden = !enabled;
+      button.setAttribute('aria-pressed', String(enabled));
+    }
   }
 
   function setSetting(key, enabled, announce = true) {
@@ -87,7 +96,8 @@
     if (key === 'places') window.NextstopPois?.setEnabled(enabled);
     if (key === 'phones' && state.phonesEnabled !== enabled) togglePhones(announce);
     if (key === 'toilets' && state.toiletsEnabled !== enabled) toggleToilets(announce);
-    if (key === 'unknownToilets') { renderToilets(); updateToiletControl(); }
+    if (key === 'openToiletsOnly') { renderToilets(); updateToiletControl(); }
+    if (key === 'showers') updateShowers();
     if (key === 'nearby') {
       if (enabled) fetchNearbyBus(true);
       else { clearNearbyBus(); drawNetworkLines(); }
@@ -110,6 +120,7 @@
     const dialog = $('settings');
     $('open-settings').addEventListener('click', () => dialog.showModal());
     $('close-settings').addEventListener('click', () => dialog.close());
+    $('map-showers').addEventListener('click', () => setSetting('showers', false));
     dialog.addEventListener('change', event => {
       if (event.target.dataset.setting) setSetting(event.target.dataset.setting, event.target.checked, false);
     });
@@ -120,6 +131,75 @@
     if (settings.phones) togglePhones(false);
     if (settings.toilets) toggleToilets(false);
     if (settings.notices) loadStopNotices();
+    if (settings.showers) updateShowers();
+  }
+
+  function showerPopup(site) {
+    const popup = make('div', 'toilet-popup shower-popup');
+    popup.append(make('strong', '', site.name), make('span', '', site.address),
+      make('span', '', site.hours), make('span', '', site.access));
+    if (site.phone) {
+      const phone = make('a', '', `Call ${site.phone}`);
+      phone.href = `tel:${site.phone.replace(/[^0-9+]/g, '')}`;
+      popup.append(phone);
+    }
+    const source = make('a', '', 'Check with the service ↗');
+    source.href = site.source; source.target = '_blank'; source.rel = 'noopener noreferrer';
+    popup.append(source, make('small', '', 'Marker shows the approximate site location.'), nearbyButton('Plan a trip here', () => {
+      map.closePopup();
+      chooseSearchPlace('destination', { lat: site.lat, lon: site.lon, name: site.name });
+    }));
+    return popup;
+  }
+
+  function loadShowers() {
+    if (showerRequest) return showerRequest;
+    showerRequest = fetch(showerAsset).then(response => {
+      if (!response.ok) throw new Error('Shower locations are unavailable');
+      return response.json();
+    }).then(sites => {
+      const layer = L.layerGroup(), list = $('shower-location-list');
+      list.replaceChildren();
+      for (const site of sites) {
+        if (!Number.isFinite(site.lat) || !Number.isFinite(site.lon) || !/^https:\/\//.test(site.source)) continue;
+        const symbol = $('map-showers').querySelector('svg').cloneNode(true);
+        const icon = L.divIcon({ html: symbol, className: 'shower-marker', iconSize: [40, 40], iconAnchor: [20, 20] });
+        const point = [site.lat, site.lon];
+        const marker = L.marker(point, { icon, title: `${site.name} · shower service`, alt: `${site.name} · shower service`, bubblingMouseEvents: false, zIndexOffset: 1250 })
+          .bindPopup(() => showerPopup(site), toiletPopupOptions()).addTo(layer);
+        const button = nearbyButton(site.name, () => {
+          if (!settings.showers) return;
+          $('settings').close();
+          pauseMapFollowing();
+          map.setView(point, 17, { animate: false });
+          marker.openPopup();
+        }, 'shower-location-button');
+        button.append(make('small', '', site.address));
+        list.append(button);
+      }
+      if (!layer.getLayers().length) throw new Error('Shower locations are unavailable');
+      showerLayers = layer;
+      return layer;
+    }).catch(error => { showerRequest = null; throw error; });
+    return showerRequest;
+  }
+
+  function showShowerError() {
+    if (!settings.showers) return;
+    const retry = nearbyButton('Retry shower locations', updateShowers, 'shower-location-button');
+    $('shower-location-list').replaceChildren(retry);
+    if (!$('settings').open) mapToast('Shower locations couldn’t load.', true, { label: 'Retry', run: updateShowers });
+  }
+
+  async function updateShowers() {
+    if (!settings.showers) {
+      if (showerLayers) map.removeLayer(showerLayers);
+      return;
+    }
+    try {
+      const layer = await loadShowers();
+      if (settings.showers && !map.hasLayer(layer)) layer.addTo(map);
+    } catch { showShowerError(); }
   }
 
   function loadStopNotices() {
@@ -1361,7 +1441,7 @@
     if (!state.toiletLayers) state.toiletLayers = L.layerGroup().addTo(map);
     const zoom = map.getZoom(), groups = new Map(), retained = new Set();
     for (const toilet of state.toilets) {
-      if (!settings.unknownToilets && toiletHoursUnknown(toilet)) continue;
+      if (settings.openToiletsOnly && toiletHoursUnknown(toilet)) continue;
       const point = map.project([toilet.lat, toilet.lon], zoom);
       const key = zoom < 16 ? `cluster:${Math.floor(point.x / 55)}:${Math.floor(point.y / 55)}` : `location:${toilet.lat.toFixed(5)}:${toilet.lon.toFixed(5)}`;
       if (!groups.has(key)) groups.set(key, []); groups.get(key).push(toilet);
@@ -1424,7 +1504,7 @@
       state.toilets = data.stale ? [] : (data.toilets || []).filter(t => !t.listedClosed && /^\d+$/.test(String(t.id)) && Number.isFinite(t.lat) && Number.isFinite(t.lon));
       renderToilets();
       const summary = updateToiletControl();
-      if (announce || data.stale) mapToast(data.stale ? 'Toilet pins hidden · opening status unavailable' : `${summary}${settings.unknownToilets && state.toilets.some(toiletHoursUnknown) ? ' · Amber WC? pins indicate unknown hours' : ''}${data.limited ? ' · pan or zoom for more' : ''}`);
+      if (announce || data.stale) mapToast(data.stale ? 'Toilet pins hidden · opening status unavailable' : `${summary}${!settings.openToiletsOnly && state.toilets.some(toiletHoursUnknown) ? ' · Amber WC? pins indicate unknown hours' : ''}${data.limited ? ' · pan or zoom for more' : ''}`);
     } catch (error) {
       if (error.name === 'AbortError' || !state.toiletsEnabled || request !== state.toiletRequest) return;
       state.toilets = [];
@@ -1439,11 +1519,11 @@
   function updateToiletControl() {
     const unknownCount = state.toilets.filter(toiletHoursUnknown).length;
     const openCount = state.toilets.length - unknownCount;
-    const summary = `${openCount} listed as open${settings.unknownToilets ? ` · ${unknownCount} with unknown hours` : ''}`;
+    const summary = `${openCount} listed as open${!settings.openToiletsOnly ? ` · ${unknownCount} with unknown hours` : ''}`;
     if (state.toiletsEnabled && state.toiletMetadata) {
       $('map-toilets').title = state.toiletMetadata.stale ? 'Public toilets · source unavailable' : summary;
       $('toilet-count').hidden = state.toiletMetadata.stale;
-      $('toilet-count').textContent = String(openCount + (settings.unknownToilets ? unknownCount : 0));
+      $('toilet-count').textContent = String(openCount + (!settings.openToiletsOnly ? unknownCount : 0));
     }
     return summary;
   }

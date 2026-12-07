@@ -166,3 +166,11 @@ body.map-only .leaflet-bottom.leaflet-right{bottom:0!important;max-width:100%}bo
 .settings-dialog .timetable-header{align-items:center;gap:10px}
 .settings-dialog .dialog-map-only{position:static;order:1;margin-left:auto;box-shadow:none;white-space:nowrap}
 .settings-dialog .dialog-close{order:2;flex:none}
+#map-showers[aria-pressed=true]{background:#14615a;color:#fff}
+.shower-marker{display:grid;place-items:center;background:#14615a;color:#fff;border:2px solid #fff;border-radius:12px;box-shadow:0 2px 7px #0005}
+.shower-marker svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.shower-popup .nearby-action{justify-self:start}
+.settings-showers{margin:0 0 10px;font-size:13px}
+.settings-showers summary{min-height:44px;padding:12px 4px;color:#14615a;font-weight:750;cursor:pointer}
+.shower-location-button{display:block;width:100%;min-height:46px;margin:3px 0;padding:8px 10px;border:1px solid #dfe7db;border-radius:8px;background:#f5f8f4;color:var(--ink);text-align:left;font:inherit;font-weight:750;cursor:pointer}
+.shower-location-button small{display:block;margin-top:2px;color:#52604f;font-weight:400}

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "Ruah Engagement Hub",
+    "address": "247 James Street, Northbridge",
+    "lat": -31.946362,
+    "lon": 115.852980,
+    "hours": "Drop in Monday to Friday, 8:30 am–2 pm. Closed on public holidays.",
+    "access": "For people aged 20 and over experiencing or at risk of homelessness. No referral needed.",
+    "phone": "13 78 24",
+    "source": "https://ruah.org.au/services-support/housing-and-homelessness/ruah-engagement-hub/"
+  },
+  {
+    "name": "Uniting WA Tranby Hub",
+    "address": "Unit 10, 5 Aberdeen Street, Perth",
+    "lat": -31.950927,
+    "lon": 115.867145,
+    "hours": "Published drop-in hours for people sleeping rough are weekdays 7 am–2:30 pm, Saturday 7–11 am and Sunday noon–4 pm.",
+    "access": "Showers and laundry for adults aged 18 and over experiencing homelessness. Check the service page for access times in your situation.",
+    "phone": "08 9220 1288",
+    "source": "https://unitingwa.org.au/get-support/homelessness-housing/crisis-urgent-support/tranby-homelessness-hub/"
+  },
+  {
+    "name": "St Pat’s Engagement Hub",
+    "address": "12 Queen Victoria Street, Fremantle",
+    "lat": -32.049070,
+    "lon": 115.749925,
+    "hours": "Showers Monday to Friday, 7:30 am–1 pm.",
+    "access": "Drop-in support for people experiencing homelessness. Check with St Pat’s for changes to shower hours.",
+    "phone": "08 6372 4800",
+    "source": "https://stpats.com.au/engagement-hub/"
+  },
+  {
+    "name": "Karnany Engagement Hub",
+    "address": "25 Spring Park Road, Midland",
+    "lat": -31.887887,
+    "lon": 116.001623,
+    "hours": "Hub hours Monday to Friday, 9 am–noon and 1–4 pm.",
+    "access": "Shower and laundry access depends on staff capacity. Ask for a triage worker or call ahead.",
+    "phone": "08 9274 7929",
+    "source": "https://indigojunction.org.au/ourservices/housing-community/"
+  },
+  {
+    "name": "Rockingham Centre of Hope",
+    "address": "7 Willmott Drive, Cooloongup",
+    "lat": -32.299813,
+    "lon": 115.746158,
+    "hours": "Drop-in Tuesday, Wednesday and Friday, 9 am–1 pm.",
+    "access": "The Salvation Army’s drop-in centre provides access to showers and washing facilities.",
+    "phone": "08 9527 3460",
+    "source": "https://www.salvationarmy.org.au/rockingham/get-help/"
+  }
+]
