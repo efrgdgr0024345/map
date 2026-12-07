@@ -6,7 +6,7 @@ A clean, mobile-friendly Perth public transport map built with PHP, Leaflet and 
 
 ## What works
 
-- **Settings** beside the map zoom controls saves device preferences for Perth places, public phones, WC pins, shower services, nearby services and automatic transfer guidance. Turn on **Only show toilets currently listed as open** to hide WC pins with unknown hours. Disabled map layers have no pins or map shortcuts. Journey aids include an expiring pilot of selected Transperth stop notices, Perth Busport and free-bus tips, and a later departure check for the selected route and stop pair on its GTFS service day.
+- **Settings** beside the map zoom controls saves device preferences for Perth places, public phones, WC pins, shower services, nearby services and automatic transfer guidance. Turn on **Only show toilets currently listed as open** to hide WC pins with unknown hours. Unchecking a layer in Settings removes its shortcut and pins. Tap a shortcut to show or hide its pins for the current page. Journey aids include an expiring pilot of selected Transperth stop notices, Perth Busport and free-bus tips, and a later departure check for the selected route and stop pair on its GTFS service day.
 
 - Phone search toggles for Bus, Train, Ferry, Uber and Walk. Transport choices constrain the actual route search; Walk off removes walking-only suggestions over ten minutes while retaining access and transfer walks. [Search options](docs/search-options.md).
 - Failed endpoint searches can show an OpenStreetMap polygon and suggested walking GPS point, with a button to re-search there. Short access-only walks no longer produce a false walking-service outage. [Walking access](docs/walking-access.md).

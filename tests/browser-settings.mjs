@@ -83,18 +83,33 @@ try {
     await setting('places').uncheck();
     await setting('phones').check();
     await page.waitForFunction(() => document.querySelectorAll('.phone-marker').length === 1);
-    await setting('phones').uncheck();
-    assert.ok(await page.locator('#map-phones').isHidden());
-    assert.equal(await page.locator('.phone-marker, .phone-cluster').count(), 0);
     await setting('showers').check();
     await page.waitForFunction(() => document.querySelectorAll('.shower-marker').length === 5);
-    assert.ok(await setting('toilets').isChecked());
     assert.equal(await page.locator('.toilet-marker').count(), 1);
+    await dialog.getByRole('button', { name: 'Close settings' }).click();
+    for (const [id, markers] of [
+      ['map-phones', '.phone-marker, .phone-cluster'],
+      ['map-toilets', '.toilet-marker, .toilet-cluster'],
+      ['map-showers', '.shower-marker']
+    ]) {
+      const shortcut = page.locator(`#${id}`);
+      await shortcut.click();
+      assert.ok(await shortcut.isVisible());
+      assert.equal(await shortcut.getAttribute('aria-pressed'), 'false');
+      assert.equal(await page.locator(markers).count(), 0);
+    }
+    await open.click();
+    assert.ok(await setting('phones').isChecked());
+    assert.ok(await setting('toilets').isChecked());
+    assert.ok(await setting('showers').isChecked());
+    await setting('phones').uncheck();
+    assert.ok(await page.locator('#map-phones').isHidden());
     await dialog.getByText('Find a shower', { exact: true }).click();
     await dialog.getByRole('button', { name: /Ruah Engagement Hub/ }).click();
     const shower = page.locator('.shower-popup');
     await shower.getByText('247 James Street, Northbridge').waitFor();
     assert.match(await shower.innerText(), /aged 20 and over/);
+    assert.equal(await page.locator('#map-showers').getAttribute('aria-pressed'), 'true');
     assert.equal(await shower.getByRole('link', { name: 'Check with the service ↗' }).getAttribute('href'), 'https://ruah.org.au/services-support/housing-and-homelessness/ruah-engagement-hub/');
     await page.locator('.leaflet-popup-close-button').click();
     await open.click();
@@ -104,13 +119,14 @@ try {
     await page.keyboard.press('Escape');
     assert.ok(await dialog.isHidden());
     assert.equal(await page.locator('#map-pois').getAttribute('aria-pressed'), 'false');
-    assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'false');
     assert.ok(await page.locator('#map-pois').isHidden());
     await page.reload();
     await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 1);
     await open.click();
     assert.equal(await setting('places').isChecked(), false);
     assert.equal(await setting('openToiletsOnly').isChecked(), true);
+    assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'true');
     await dialog.getByRole('button', { name: 'Close settings' }).click();
     await page.evaluate(({ from, to }) => {
       window.__settingsTest.setPlace('origin', from);

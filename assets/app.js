@@ -56,6 +56,7 @@
     followJourney: true, programmaticView: false, lastFollowFit: null, viewTimer: null,
     userLocation: null, locationConsent: false, locationWatch: null, gpsMarker: null, accuracyCircle: null,
     zooming: false, fitAfterZoom: false, locationRetryTimer: null, locationRetryCount: 0,
+    showersEnabled: false,
     toiletsEnabled: false, toilets: [], toiletMetadata: null, toiletLayers: null, toiletMarkers: new Map(), toiletController: null, toiletDetailController: null, toiletRequest: 0, toiletMoveTimer: null,
     phonesEnabled: false, phoneLayers: null, phones: [], phoneMetadata: null, phonesController: null, phoneRequest: 0, phonesMoveTimer: null,
     approachLayers: null, approachRenderer: null, approachController: null, approachKey: '', approachData: null,
@@ -85,7 +86,6 @@
       const enabled = settings[button.dataset.layerSetting];
       if (!enabled && document.activeElement === button) $('open-settings').focus({ preventScroll: true });
       button.hidden = !enabled;
-      button.setAttribute('aria-pressed', String(enabled));
     }
   }
 
@@ -97,7 +97,7 @@
     if (key === 'phones' && state.phonesEnabled !== enabled) togglePhones(announce);
     if (key === 'toilets' && state.toiletsEnabled !== enabled) toggleToilets(announce);
     if (key === 'openToiletsOnly') { renderToilets(); updateToiletControl(); }
-    if (key === 'showers') updateShowers();
+    if (key === 'showers') setShowersVisible(enabled);
     if (key === 'nearby') {
       if (enabled) fetchNearbyBus(true);
       else { clearNearbyBus(); drawNetworkLines(); }
@@ -120,7 +120,7 @@
     const dialog = $('settings');
     $('open-settings').addEventListener('click', () => dialog.showModal());
     $('close-settings').addEventListener('click', () => dialog.close());
-    $('map-showers').addEventListener('click', () => setSetting('showers', false));
+    $('map-showers').addEventListener('click', () => setShowersVisible(!state.showersEnabled));
     dialog.addEventListener('change', event => {
       if (event.target.dataset.setting) setSetting(event.target.dataset.setting, event.target.checked, false);
     });
@@ -131,7 +131,7 @@
     if (settings.phones) togglePhones(false);
     if (settings.toilets) toggleToilets(false);
     if (settings.notices) loadStopNotices();
-    if (settings.showers) updateShowers();
+    if (settings.showers) setShowersVisible(true);
   }
 
   function showerPopup(site) {
@@ -167,8 +167,10 @@
         const point = [site.lat, site.lon];
         const marker = L.marker(point, { icon, title: `${site.name} · shower service`, alt: `${site.name} · shower service`, bubblingMouseEvents: false, zIndexOffset: 1250 })
           .bindPopup(() => showerPopup(site), toiletPopupOptions()).addTo(layer);
-        const button = nearbyButton(site.name, () => {
+        const button = nearbyButton(site.name, async () => {
           if (!settings.showers) return;
+          await setShowersVisible(true);
+          if (!state.showersEnabled) return;
           $('settings').close();
           pauseMapFollowing();
           map.setView(point, 17, { animate: false });
@@ -184,21 +186,31 @@
     return showerRequest;
   }
 
+  function setShowersVisible(visible) {
+    state.showersEnabled = visible;
+    const button = $('map-showers');
+    const label = visible ? 'Hide shower services' : 'Show shower services';
+    button.setAttribute('aria-pressed', String(visible));
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    return updateShowers();
+  }
+
   function showShowerError() {
-    if (!settings.showers) return;
+    if (!state.showersEnabled) return;
     const retry = nearbyButton('Retry shower locations', updateShowers, 'shower-location-button');
     $('shower-location-list').replaceChildren(retry);
     if (!$('settings').open) mapToast('Shower locations couldn’t load.', true, { label: 'Retry', run: updateShowers });
   }
 
   async function updateShowers() {
-    if (!settings.showers) {
+    if (!state.showersEnabled) {
       if (showerLayers) map.removeLayer(showerLayers);
       return;
     }
     try {
       const layer = await loadShowers();
-      if (settings.showers && !map.hasLayer(layer)) layer.addTo(map);
+      if (state.showersEnabled && !map.hasLayer(layer)) layer.addTo(map);
     } catch { showShowerError(); }
   }
 
@@ -1542,6 +1554,7 @@
       clearTimeout(state.toiletMoveTimer);
       if (state.toiletLayers) state.toiletLayers.clearLayers(); state.toiletMarkers.clear();
       $('toilet-count').hidden = true;
+      $('map-toilets').title = 'Show public toilets';
     }
   }
 
@@ -1649,6 +1662,7 @@
       state.phoneLayers.clearLayers();
       $('phone-count').hidden = true;
       $('map-phones').setAttribute('aria-label', 'Show public phones');
+      $('map-phones').title = 'Show public phones';
       $('map-toast').hidden = true;
     }
   }
@@ -3268,8 +3282,8 @@
     }));
     $('use-location').addEventListener('click', locate);
     $('map-locate').addEventListener('click', locate);
-    $('map-phones').addEventListener('click', () => setSetting('phones', !settings.phones));
-    $('map-toilets').addEventListener('click', () => setSetting('toilets', !settings.toilets));
+    $('map-phones').addEventListener('click', () => togglePhones(true));
+    $('map-toilets').addEventListener('click', () => toggleToilets(true));
     initSettings();
     $('station-browse-toggle').addEventListener('click', () => {
       const station = state.stationBrowseCandidate;
@@ -3347,7 +3361,6 @@
   window.Nextstop = {
     getMap: () => map,
     settingEnabled: key => settings[key],
-    setSetting,
     styleRoute,
     searchPreferences,
     choosePlace: place => {

@@ -136,6 +136,7 @@ function assetUrl(string $path): string
   <dialog id="settings" class="timetable-dialog settings-dialog" aria-labelledby="settings-title">
     <header class="timetable-header"><h2 id="settings-title">Settings</h2><button type="button" id="close-settings" class="dialog-close" aria-label="Close settings" autofocus>×</button></header>
     <fieldset><legend>Map layers</legend>
+      <p class="settings-layer-note">Choose which shortcuts appear on the map. Tap a shortcut to show or hide its pins.</p>
       <label class="settings-row"><span><strong data-settings-icon="map-pois">Perth places</strong><small>Curated places and landmarks</small></span><input type="checkbox" data-setting="places" checked></label>
       <label class="settings-row"><span><strong data-settings-icon="map-phones">Public phones</strong><small>Published Telstra payphone locations</small></span><input type="checkbox" data-setting="phones"></label>
       <label class="settings-row"><span><strong data-settings-icon="map-toilets">Public toilets (WC)</strong><small>Public toilet locations from the National Public Toilet Map</small></span><input type="checkbox" data-setting="toilets"></label>

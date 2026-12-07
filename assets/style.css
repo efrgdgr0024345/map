@@ -152,6 +152,7 @@ body.map-only .leaflet-bottom.leaflet-right{bottom:0!important;max-width:100%}bo
 .settings-dialog h2{margin:0;font-size:24px}
 .settings-dialog fieldset{border:0;margin:18px 0 0;padding:0;min-width:0}
 .settings-dialog legend{font-size:13px;font-weight:800;color:#52604f;padding:0 0 5px}
+.settings-layer-note{margin:0 0 8px;color:#52604f;font-size:12px;line-height:1.4}
 .settings-row{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:52px;padding:8px 0;border-top:1px solid #dfe7db;cursor:pointer}
 .settings-row strong{display:flex;align-items:center;gap:7px;font-size:14px}
 .settings-row small{display:block;margin-top:3px;color:#52604f;font-size:12px}

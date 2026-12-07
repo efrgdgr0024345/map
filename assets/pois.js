@@ -51,7 +51,7 @@
   toggle.setAttribute('aria-label',`${enabled?'Hide':'Show'} Perth places`);
   map.closePopup();render();if(enabled&&(!catalog||Date.now()-loadedAt>300000))load();
  }
- toggle.addEventListener('click',()=>window.Nextstop.setSetting('places',!enabled));
+ toggle.addEventListener('click',()=>setEnabled(!enabled));
  map.on('popupopen',()=>popupOpen=true);map.on('popupclose',()=>{popupOpen=false;render()});map.on('moveend',render);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-loadedAt>300000)load()});
  window.NextstopPois={reload:load,setEnabled};setEnabled(enabled);
 })();

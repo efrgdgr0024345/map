@@ -5,7 +5,7 @@ The **Public toilets (WC)** option in **Settings** beside the zoom controls quer
 query time in Perth, and amber **WC?** pins show facilities with unknown hours.
 Closed facilities are hidden. Clusters marked **?** include facilities with unknown hours.
 Enable **Only show toilets currently listed as open** to hide unknown-hour locations.
-Switching off the layer removes its pins and WC shortcut.
+Unchecking Public toilets in Settings removes the pins and WC shortcut. Tapping the shortcut toggles only the pins for the current page.
 No key, account, paid map service or external JavaScript library is required.
 The app uses its existing Leaflet basemap; it does not copy the provider's map
 imagery, photos or branding.
