@@ -163,3 +163,6 @@ body.map-only .leaflet-bottom.leaflet-right{bottom:0!important;max-width:100%}bo
 .rider-note{display:block;margin:6px 0;padding:7px 9px;border-left:3px solid #245d89;border-radius:5px;background:#eaf1f6;color:#162928;font-size:12px;line-height:1.4}
 .rider-notice{border-color:#885000;background:#fff0d7}
 .rider-note a{font-weight:700;color:inherit}
+.settings-dialog .timetable-header{align-items:center;gap:10px}
+.settings-dialog .dialog-map-only{position:static;order:1;margin-left:auto;box-shadow:none;white-space:nowrap}
+.settings-dialog .dialog-close{order:2;flex:none}

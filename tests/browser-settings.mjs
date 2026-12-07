@@ -62,6 +62,11 @@ try {
     const setting = name => dialog.locator(`[data-setting="${name}"]`);
     await open.click();
     assert.equal(await dialog.locator('[data-settings-icon] svg').count(), 3);
+    const panelBounds = await dialog.boundingBox();
+    const mapOnlyBounds = await dialog.getByRole('button', { name: 'Map only — hide controls' }).boundingBox();
+    assert.ok(mapOnlyBounds.x >= panelBounds.x && mapOnlyBounds.x + mapOnlyBounds.width <= panelBounds.x + panelBounds.width);
+    assert.ok(mapOnlyBounds.y + mapOnlyBounds.height < (await setting('places').boundingBox()).y);
+
     assert.ok(await setting('unknownToilets').isDisabled());
     await setting('toilets').check();
     await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 2);
