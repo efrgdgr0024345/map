@@ -58,7 +58,9 @@
     if(item.deadline)params.arriveBy=new Date(item.deadline).toISOString().replace(/\.\d{3}Z$/,'Z');
     // Date.toISOString() has milliseconds; the API accepts second-resolution ISO times.
     params.at=params.at.replace(/\.\d{3}Z$/,'Z');
-    const result=await api('plan',params,signal);if(current!==version)return;
+    const result=await window.Nextstop.requestPlan(params,signal,text=>{
+     if(current===version)message(`Trip ${i+1} of ${queue.length} · ${text}`);
+    });if(current!==version)return;
     const journey=result.journeys?.[0];if(result.mode==='demo'||!journey||journey.walkRouting!=='street')throw Error(`${item.place.name}: ${result.message||'A verified journey could not be found.'}`);
     if(item.deadline&&Date.parse(journey.arrival)>Date.parse(item.deadline))throw Error(`${item.title}: the journey arrives after the appointment starts.`);
     built.push({journey,from:{...point},to:{...item.place},minutes:item.minutes,title:item.title,isReturn:item.isReturn});

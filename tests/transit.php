@@ -215,12 +215,12 @@ try {
     check(count($nearby['geometry'])>=2 && $nearby['geometry'][0]===[-31.95,115.85] && end($nearby['geometry'])===[-31.95,115.95], 'nearby preview returns the exact full trip shape through its destination');
     $terminal=$transit->nearbyBus(['lat'=>-31.95,'lon'=>116.05],$now);
     check($terminal['stop']===null, 'terminal-only stops do not offer an unboardable incoming bus');
-    $farAway=$transit->nearbyBus(['lat'=>-31.95,'lon'=>116.02],$now);
-    check($farAway['stop']===null && $farAway['vehicle']===null, 'nearby preview never expands its 500 metre radius to invent a nearby stop');
+    $farAway=$transit->nearbyBus(['lat'=>-31.95,'lon'=>116.02],$now,'','',500);
+    check($farAway['stop']===null && $farAway['vehicle']===null, 'nearby preview respects an explicit smaller search radius');
     $atFarStop=$transit->nearbyBus(['lat'=>-31.95,'lon'=>116.0],$now);
     check($atFarStop['stop']['id']==='D' && $atFarStop['departure']['tripId']==='upcoming' && $atFarStop['departure']['mode']==='bus', 'nearby preview excludes departed services and selects the next available departure at the nearest stand');
     $afterLast=$transit->nearbyBus(['lat'=>-31.95,'lon'=>115.85],$noon+4000);
-    check($afterLast['stop']['id']==='A' && $afterLast['departure']===null && $afterLast['geometry']===[], 'nearby stop with no remaining departures gives an honest empty result');
+    check($afterLast['stop']['id']==='A' && ($afterLast['departure']['later'] ?? false) && strtotime($afterLast['departure']['departure'])>$noon+5800, 'nearby stop with no departures soon can show a later scheduled service');
     $outsideChoice=$transit->nearbyBus(['lat'=>-31.95,'lon'=>115.85],$noon,'D');
     check($outsideChoice['stop']['id']==='A', 'manual stop selection cannot bypass the proximity radius');
 

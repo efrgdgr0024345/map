@@ -19,7 +19,7 @@ final class StreetJourneys
      * The injected provider/monotonic clock are local dependencies, never HTTP inputs.
      * Street paths containing personal endpoints are memoized only in this request.
      */
-    public static function plan(object $service, array $from, array $to, int $now, ?callable $router = null, ?callable $clock = null, ?int $arriveBy = null, int $startDelaySeconds = 0): array
+    public static function plan(object $service, array $from, array $to, int $now, ?callable $router = null, ?callable $clock = null, ?int $arriveBy = null, int $startDelaySeconds = 0, ?callable $progress = null): array
     {
         if ($service instanceof Demo) {
             $response=$service->plan($from,$to,$now);
@@ -35,22 +35,31 @@ final class StreetJourneys
         $started=(float)$clock(); $lookups=0; $routingSeconds=0.0; $lastPlanSeconds=0.0;
         $paths=[]; $durations=[]; $failed=[]; $issues=[]; $pool=[];
         $response=['mode'=>'timetable','journeys'=>[],'message'=>'No upcoming journey was found.'];
-        $limited=false; $providerFailed=false;
+        $limited=false; $providerFailed=false; $wide=false;
         for ($round=0;$round<self::MAX_ROUNDS;$round++) {
             $remaining=self::MAX_SECONDS-((float)$clock()-$started);
             if ($remaining<=0 || ($round>0 && $remaining<max(1.0,$lastPlanSeconds))) { $limited=true; break; }
             $planningNow=$now+max(0,(int)floor((float)$clock()-$started)-max(0,$startDelaySeconds));
             $planStarted=(float)$clock();
-            $response=$arriveBy!==null && $service instanceof Transit
-                ? $service->planArrivingBy($from,$to,$planningNow,$arriveBy,$durations)
-                : $service->plan($from,$to,$planningNow,$durations);
+            if ($service instanceof Transit) {
+                $response=$arriveBy!==null
+                    ? $service->planArrivingBy($from,$to,$planningNow,$arriveBy,$durations,$wide,$progress)
+                    : $service->plan($from,$to,$planningNow,$durations,$wide,$progress);
+                $wide=$wide || !empty($response['searchedWider']);
+            } else { $response=$service->plan($from,$to,$planningNow,$durations); }
             $lastPlanSeconds=max(0.0,(float)$clock()-$planStarted);
             $candidates=array_slice(is_array($response['journeys'] ?? null) ? $response['journeys'] : [],0,2);
             if (!$candidates) { break; }
             foreach ($candidates as $journey) { $pool[self::candidateKey($journey)]=$journey; }
             $added=0; $changed=false;
             foreach ($candidates as $journey) {
-                foreach ($journey['legs'] ?? [] as $leg) {
+                $legs=$journey['legs'] ?? [];
+                // Check access at both ends before intermediate transfer walks.
+                if (count($legs)>2) {
+                    $last=array_pop($legs);
+                    array_splice($legs,1,0,[$last]);
+                }
+                foreach ($legs as $leg) {
                     if (($leg['mode'] ?? '')!=='walk' || self::zeroWalk($leg)) { continue; }
                     $key=Geo::walkingKey($leg['from'],$leg['to']);
                     if (isset($paths[$key]) || isset($failed[$key])) { continue; }
@@ -61,6 +70,7 @@ final class StreetJourneys
                     }
                     $lookups++;
                     $lookupStarted=(float)$clock();
+                    if ($progress) { $progress('walking'); }
                     try {
                         $path=$router($leg['from'],$leg['to']);
                         if (!self::validPath($path)) { throw new \RuntimeException('The walking service did not return a usable pedestrian route.'); }
@@ -71,6 +81,7 @@ final class StreetJourneys
                     } catch (\Throwable $error) {
                         // Do not persist personal coordinates, provider bodies, or raw errors.
                         $failed[$key]=true; $providerFailed=true;
+                        if ($service instanceof Transit && $error instanceof WalkingRouteException) { $durations[$key]=null; }
                         if ($error instanceof WalkingRouteException) {
                             $point=$error->endpoint===0 ? $leg['from'] : ($error->endpoint===1 ? $leg['to'] : null);
                             $personal=$point!==null && (!isset($point['id']) || (string)$point['id']==='');
@@ -87,6 +98,16 @@ final class StreetJourneys
                     }
                 }
             }
+            if (!$wide && !empty($response['widerStopsAvailable'])) {
+                $readyNow=$now+max(0,(int)floor((float)$clock()-$started)-max(0,$startDelaySeconds));
+                $best=$candidates[0];
+                $checked=self::finish($best,$paths,$arriveBy===null ? $readyNow : max($readyNow,strtotime($best['departure'])),$service);
+                if (!$checked || ($checked['transfers'] ?? 0)>0 || ($checked['walkMinutes'] ?? 0)>=12
+                    || ($arriveBy!==null && strtotime($checked['arrival'])>$arriveBy)) {
+                    $wide=true;
+                    continue;
+                }
+            }
             if ($added===0) { break; }
             if (!$changed) {
                 // No corrected duration requires another metro-wide scan
@@ -98,6 +119,7 @@ final class StreetJourneys
                 }
             }
         }
+        if ($progress) { $progress('finalising'); }
         $verified=[];$preferenceRejected=false;
         $readyNow=$now+max(0,(int)floor((float)$clock()-$started)-max(0,$startDelaySeconds));
         foreach ($pool as $journey) {
@@ -109,6 +131,16 @@ final class StreetJourneys
         usort($verified,$arriveBy!==null
             ? static fn($a,$b)=>strtotime($b['leaveAt'] ?? $b['departure'])<=>strtotime($a['leaveAt'] ?? $a['departure'])
             : static fn($a,$b)=>strtotime($a['arrival'])<=>strtotime($b['arrival']));
+        if (count($verified)>2) {
+            $best=$verified[0];
+            foreach (array_slice($verified,1) as $option) {
+                $cost=$arriveBy===null ? strtotime($option['arrival'])-strtotime($best['arrival'])
+                    : strtotime($best['leaveAt'] ?? $best['departure'])-strtotime($option['leaveAt'] ?? $option['departure']);
+                if ($cost<=900 && ($option['transfers']<$best['transfers'] || $option['walkMinutes']+5<=$best['walkMinutes'])) {
+                    $verified=[$best,$option]; break;
+                }
+            }
+        }
         $response['journeys']=array_slice($verified,0,2);
         $response['walkRouting']=$verified ? 'street' : 'unavailable';
         if ($verified) {

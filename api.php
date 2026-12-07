@@ -37,12 +37,35 @@ function acceptsGzip(): bool
     return false;
 }
 
+$record=null;
+$progress=null;
 try {
     foreach ($_GET as $value) {
         if (!is_string($value)) { throw new InvalidArgumentException('Invalid request parameters.'); }
     }
     $action=$_GET['action'] ?? 'status';
     if (!is_string($action)) { throw new InvalidArgumentException('Invalid action.'); }
+    if (in_array($action,['plan','nearby-bus'],true) && ($_GET['stream'] ?? '')==='1') {
+        header('Content-Type: application/x-ndjson; charset=utf-8');
+        header('Cache-Control: no-store, no-transform');
+        header('X-Accel-Buffering: no');
+        @ini_set('zlib.output_compression','0');
+        $record=static function (array $frame,bool $flush=false): void {
+            $json=json_encode($frame,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($flush) {
+                // A padded progress frame helps hosts with a small flush threshold.
+                echo str_pad($json,4096)."\n";
+                if (ob_get_level()>0) { @ob_flush(); }
+                flush();
+            } else { echo $json."\n"; }
+        };
+        $lastPhase=null;
+        $progress=static function (string $phase) use ($record,&$lastPhase): void {
+            if ($phase===$lastPhase) { return; }
+            $lastPhase=$phase;
+            $record(['progress'=>$phase],true);
+        };
+    }
     if ($action==='pois') {
         $result=App\PoiCatalog::load();
         $download=($_GET['download'] ?? '')==='1';
@@ -108,7 +131,7 @@ try {
             if (!($service instanceof App\Transit) && (count(array_unique($modes))!==3 || $longWalks==='0')) {
                 $result=['mode'=>'demo','journeys'=>[],'message'=>'Import the real timetable to search with transport preferences.']; break;
             }
-            $result=App\StreetJourneys::plan($service,$from,$to,$at,null,null,$deadline,max(0,$at-$now));
+            $result=App\StreetJourneys::plan($service,$from,$to,$at,null,null,$deadline,max(0,$at-$now),$progress);
             break;
         case 'walking-access':
             $result=App\WalkingAccess::resolve(point((string)($_GET['at'] ?? '')));
@@ -129,8 +152,13 @@ try {
             $location=point((string)($_GET['at'] ?? ''));
             $stop=trim((string)($_GET['stop'] ?? ''));
             if (strlen($stop)>200) { throw new InvalidArgumentException('Invalid stop.'); }
-            $radius=filter_var($_GET['radius'] ?? '500',FILTER_VALIDATE_INT);
-            if ($radius===false || $radius<100 || $radius>1000) { throw new InvalidArgumentException('Choose a search radius between 100 and 1000 metres.'); }
+            $radius=filter_var($_GET['radius'] ?? '2000',FILTER_VALIDATE_INT);
+            if ($radius===false || $radius<100 || $radius>2000) { throw new InvalidArgumentException('Choose a search radius between 100 and 2000 metres.'); }
+            $knownStops=isset($_GET['stops']) && $_GET['stops']!=='' ? explode(',',$_GET['stops']) : [];
+            if (count($knownStops)>6 || array_filter($knownStops,static fn($id)=>$id==='' || strlen($id)>200)) {
+                throw new InvalidArgumentException('Choose up to six nearby stops.');
+            }
+            $knownStops=array_values(array_unique($knownStops));
             $ride=null;
             if (($_GET['trip'] ?? '')!=='') {
                 if (strlen($_GET['trip'])>200 || !preg_match('/^\d{8}$/D',$_GET['date'] ?? '')) { throw new InvalidArgumentException('Choose a valid onboard service and date.'); }
@@ -139,7 +167,7 @@ try {
                 $ride=['trip'=>$_GET['trip'],'date'=>$_GET['date'],'after'=>$after,'alight'=>$alight];
             }
             $place=isset($_GET['to']) ? point($_GET['to'])+['name'=>substr($_GET['name'] ?? 'Your destination',0,160)] : null;
-            $result=$service instanceof App\Transit ? (new App\NearbyExplorer($service))->explore($location,$stop,substr((string)($_GET['service'] ?? ''),0,100),$radius,$ride,($_GET['walk'] ?? '')==='1',$place)
+            $result=$service instanceof App\Transit ? (new App\NearbyExplorer($service))->explore($location,$stop,substr((string)($_GET['service'] ?? ''),0,100),$radius,$ride,($_GET['walk'] ?? '')==='1',$place,null,$knownStops,$progress)
                 : ['stop'=>null,'nearbyStops'=>[],'departure'=>null,'geometry'=>[],'vehicle'=>null,'message'=>'Import the official timetable to find nearby buses.'];
             break;
         case 'approach':
@@ -180,6 +208,7 @@ try {
         default:
             throw new InvalidArgumentException('Unknown API action.');
     }
+    if ($record) { $record(['result'=>$result]); exit; }
     $json=json_encode($result,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     if (strlen($json)>2048 && acceptsGzip() && function_exists('gzencode') && !ini_get('zlib.output_compression')) {
         header('Vary: Accept-Encoding'); header('Content-Encoding: gzip');
@@ -188,13 +217,17 @@ try {
         echo $json;
     }
 } catch (InvalidArgumentException $e) {
-    http_response_code(400);
-    echo json_encode(['error'=>$e->getMessage()]);
+    if (!headers_sent()) { http_response_code(400); }
+    if ($record) { $record(['error'=>$e->getMessage()]); }
+    else { echo json_encode(['error'=>$e->getMessage()]); }
 } catch (RuntimeException $e) {
-    http_response_code(503);
-    echo json_encode(['error'=>$e->getMessage()]);
+    if (!headers_sent()) { http_response_code(503); }
+    if ($record) { $record(['error'=>$e->getMessage()]); }
+    else { echo json_encode(['error'=>$e->getMessage()]); }
 } catch (Throwable $e) {
     error_log('Perth Move API: '.$e->getMessage());
-    http_response_code(500);
-    echo json_encode(['error'=>'The transport service is unavailable. Check the PHP error log and refresh the timetable in loader.php.']);
+    if (!headers_sent()) { http_response_code(500); }
+    $error=['error'=>'The transport service is unavailable. Check the PHP error log and refresh the timetable in loader.php.'];
+    if ($record) { $record($error); }
+    else { echo json_encode($error); }
 }

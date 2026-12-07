@@ -1,9 +1,15 @@
 # Nearby map and confirmed onboard exploration
 
-Enable location on the map. With a recent fix accurate to 80 m or better, a
-light **500 m search** circle shows the geographic area being searched. This
-is different from the blue GPS uncertainty circle and is not a promise that
-all paths within it are walkable.
+Enable location on the map. With a recent fix accurate to 80 m or better, the
+search starts at 500 m and expands to 1 km or 2 km as needed to find up to six
+boarding stops. Opposite stands count as separate stops. The light circle
+shows the area checked. The blue circle shows GPS uncertainty.
+
+Nearby estimates the time to reach each stand and looks for reachable services
+in the next 30 minutes after that. If a stand has none, the next reachable
+departure in the following 24 hours is marked as a later service. While you
+stay in place, departure updates can reuse the stop list for two minutes. The
+map shows what the app is checking when you start a search or select a service.
 
 Up to six collision-aware labels show a route, its destination, scheduled
 minutes and actual boarding stop. **Nearby options** expands the remaining
@@ -91,7 +97,7 @@ Publish the checked commit to GitHub `main`, then use the authenticated
 The loader downloads changed application files with backups and preserves the
 installed timetable and maintenance credentials. A GitHub push alone does not
 authenticate to cPanel or deploy the public PHP installation. After updating,
-reload the public site and verify the 500 m circle and map labels with GPS.
+reload the public site and verify the search circle and map labels with GPS.
 
 ## Automatic departure handoff and smooth updates
 

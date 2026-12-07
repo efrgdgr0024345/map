@@ -2,6 +2,19 @@
 (() => {
   'use strict';
   const STREET_ZOOM = 16;
+  const progressText = {
+    endpoints: 'Finding stops at both ends…',
+    direct: 'Checking direct services…',
+    connections: 'Comparing connections…',
+    'arrive-by': 'Checking what arrives in time…',
+    widening: 'Checking stops a little farther out…',
+    walking: 'Checking the walking route…',
+    finalising: 'Checking that you can make each connection…',
+    'nearby-stops': 'Finding the closest boarding stops…',
+    'nearby-departures': 'Checking which services you can catch…',
+    alighting: 'Checking where to get off…'
+  };
+  const searchProgressState = { plan: '', nearby: '' };
   // Temporary last-mile test threshold; increase this value for production tuning.
   const LAST_MILE_UBER_THRESHOLD_SECONDS = 180;
   const LAST_MILE_UBER_FARE = { baseAud: 5, perKmAud: 2.2, minimumAud: 8, roadFactor: 1.25 };
@@ -71,7 +84,7 @@
     stationBrowseCache: new Map(), stationBrowseTimer: null, stationBrowseReady: false,
     onboard: null, nearbyFocused: false, nearbyVerifyWalk: false, nearbyCamera: null, nearbyFitPending: false, nearbyDetailsOpen: false,
     nearbyLabelLayers: null, nearbyAreaLayers: null, nearbyCountdownNodes: [], nearbyCameraTimer: null,
-    nearbyBusData: null, nearbyBusLayers: null, nearbyBusMarker: null, nearbyBusController: null, nearbyBusRequest: 0, nearbyBusFetched: 0, nearbyBusPoint: null, nearbyBusStop: '', nearbyServiceKey: '', nearbyGpsRefresh: false,
+    nearbyShortlist: null, nearbyBusData: null, nearbyBusLayers: null, nearbyBusMarker: null, nearbyBusController: null, nearbyBusRequest: 0, nearbyBusFetched: 0, nearbyBusPoint: null, nearbyBusStop: '', nearbyServiceKey: '', nearbyGpsRefresh: false,
     originUserChosen: false, awaitingGpsOrigin: false, fullJourneyOverview: false, externalPick: null, pickPlaceName: null
   };
   const perthTime = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit', hour12: true });
@@ -287,6 +300,14 @@
     container.append(note);
   }
 
+  function searchProgress(kind, phase) {
+    searchProgressState[kind] = progressText[phase] || '';
+    const node = $('search-progress');
+    const text = searchProgressState.plan || searchProgressState.nearby;
+    if (node.textContent !== text) node.textContent = text;
+    node.hidden = !text;
+  }
+
   function message(text, error = false) {
     $('message').textContent = text || '';
     $('message').classList.toggle('is-error', error);
@@ -473,7 +494,7 @@
       for (const service of services) {
         if (timeValue(service.departure) < now) continue;
         add(`nearby:${service.key}`, service, service.stop, service.arrival, service.departure,
-          state.onboard ? 'After alighting' : 'Board', () => selectNearbyService(service));
+          state.onboard ? 'After alighting' : service.later ? 'Later service' : 'Board', () => selectNearbyService(service));
       }
     }
     strip.hidden = !entries.length;
@@ -511,7 +532,7 @@
     if (!map) return;
     if (!state.nearbyOverviewLayers) state.nearbyOverviewLayers = L.layerGroup().addTo(map);
     const data = state.nearbyBusData;
-    const services = state.mapOnly && !state.selected && !state.onboard && data?.radius === 500 ? data.services || [] : [];
+    const services = state.mapOnly && !state.selected && !state.onboard ? data?.services || [] : [];
     const keys = new Set(services.filter(s => timeValue(s.departure) >= Date.now()).map(s => `${s.routeId}/${s.shapeId}`));
     const signature = JSON.stringify([state.mapOnly, state.routeRevision, [...keys]]);
     if (signature === state.nearbyOverviewKey) return;
@@ -768,13 +789,48 @@
     return transitLegs().find(leg => !Number.isFinite(timeValue(leg.arrival)) || timeValue(leg.arrival) >= now) || null;
   }
 
-  async function api(action, params = {}, signal) {
+  async function readSearchStream(response, onProgress) {
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let pending = '', result, error;
+    const accept = line => {
+      if (!line.trim()) return;
+      const event = JSON.parse(line);
+      if (event.progress) onProgress(event.progress);
+      if (event.result) result = event.result;
+      if (event.error) error = event.error;
+    };
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) { accept(pending + decoder.decode()); break; }
+        pending += decoder.decode(value, { stream: true });
+        let end;
+        while ((end = pending.indexOf('\n')) !== -1) {
+          accept(pending.slice(0, end));
+          pending = pending.slice(end + 1);
+        }
+      }
+    } finally { reader.releaseLock(); }
+    if (error) throw new Error(error);
+    if (!result) throw new Error('The search ended before a result arrived. Please try again.');
+    return result;
+  }
+
+  async function api(action, params = {}, signal, onProgress) {
     const url = new URL('api.php', window.location.href);
     url.searchParams.set('action', action);
     Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
-    const response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+    if (onProgress) url.searchParams.set('stream', '1');
+    const response = await fetch(url, { signal, headers: { Accept: onProgress ? 'application/x-ndjson, application/json' : 'application/json' } });
+    if (onProgress && response.body && response.headers.get('Content-Type')?.includes('application/x-ndjson')) {
+      return readSearchStream(response, onProgress);
+    }
     let data;
-    try { data = await response.json(); } catch { throw new Error('The server returned an unreadable response. Please try again.'); }
+    try { data = await response.json(); }
+    catch (error) {
+      if (error.name === 'AbortError') throw error;
+      throw new Error('The server returned an unreadable response. Please try again.');
+    }
     if (!response.ok || data.error) throw new Error(data.error || `The request failed (${response.status}).`);
     return data;
   }
@@ -851,6 +907,7 @@
     state.planNumber++;
     if (state.planController) state.planController.abort();
     state.planController = null;
+    searchProgress('plan', '');
     $('plan-button').disabled = false;
     $('plan-button').firstElementChild.textContent = 'Find my next ride';
   }
@@ -961,6 +1018,7 @@
     if (cancelRequest) {
       if (state.nearbyBusController) state.nearbyBusController.abort();
       state.nearbyBusController = null; state.nearbyBusRequest++;
+      searchProgress('nearby', '');
     }
     state.nearbyRenderKey = ''; stopNearbyTransition();
     state.nearbyBusData = null; state.nearbyPendingCamera = null;
@@ -984,6 +1042,7 @@
   }
 
   function selectNearbyService(service) {
+    state.nearbyBusStop = service.stopId || service.stop?.id || '';
     state.nearbyServiceKey = service.key; state.nearbyFocused = true; state.nearbyVerifyWalk = true;
     state.nearbyPendingCamera = null;
     state.nearbyCamera = 'local'; state.nearbyFitPending = true;
@@ -1191,7 +1250,7 @@
       const row = styleRoute(nearbyButton('', () => selectNearbyService(service), 'nearby-direction'), service);
       row.setAttribute('aria-pressed', String(service.key === bus?.key));
       const counter = make('b', 'nearby-list-minutes');
-      row.append(make('strong', '', `${service.mode} ${service.routeName} → ${service.headsign}`), make('span', '', `${service.stopName || service.stop.name} · ${Math.round(service.stop.distance)} m`), counter);
+      row.append(make('strong', '', `${service.mode} ${service.routeName} → ${service.headsign}`), make('span', '', `${service.stopName || service.stop.name} · ${Math.round(service.stop.distance)} m${service.later ? ' · later service' : ''}`), counter);
       list.append(row); // Countdown nodes are populated after map label placement.
       row.nearbyCounter = { node: counter, service };
     }
@@ -1220,7 +1279,7 @@
     const text = service => timeValue(service.departure) < Date.now() ? 'Left' : timeValue(service.arrival) <= Date.now() ? 'Due' : `${Math.ceil((timeValue(service.arrival) - Date.now()) / 60000)} min`;
     for (const { node, service } of state.nearbyCountdownNodes || []) node.textContent = text(service);
     const bus = data.departure, node = $('nearby-bus').querySelector('.nearby-countdown');
-    if (bus && node) node.textContent = `${text(bus)} · scheduled ${clock(bus.arrival)}${bus.accessVerified ? ' · walk checked' : ''}`;
+    if (bus && node) node.textContent = `${text(bus)} · ${bus.later ? 'later service' : 'scheduled'} ${clock(bus.arrival)}${bus.accessVerified ? ' · walk checked' : ''}`;
     if (bus && timeValue(bus.departure) < Date.now() && !state.nearbyBusController && Date.now()-state.nearbyBusFetched>3000 && !document.hidden) fetchNearbyBus(true);
   }
 
@@ -1241,14 +1300,27 @@
     const request = ++state.nearbyBusRequest;
     state.nearbyBusFetched = Date.now(); state.nearbyBusPoint = p;
     const params = { at: `${p.lat},${p.lon}`, stop: state.nearbyBusStop, service: state.nearbyServiceKey, walk: state.nearbyVerifyWalk ? '1' : '0' };
+    const shortlist = state.nearbyShortlist;
+    const reuse = !state.onboard && shortlist && Date.now() - shortlist.at < 120000
+      && map.distance([p.lat, p.lon], [shortlist.point.lat, shortlist.point.lon]) <= 12;
+    if (reuse) params.stops = shortlist.ids.join(',');
     if (state.onboard) {
       Object.assign(params, { trip: state.onboard.trip, date: state.onboard.date, after: state.onboard.after, alight: state.onboard.alight });
       if (state.onboard.place) Object.assign(params, { to: `${state.onboard.place.lat},${state.onboard.place.lon}`, name: state.onboard.place.name });
     }
+    const announced = !state.nearbyBusData || moved || state.nearbyFitPending;
+    const onProgress = announced ? phase => {
+      if (request === state.nearbyBusRequest) searchProgress('nearby', phase);
+    } : undefined;
+    onProgress?.(state.onboard ? 'alighting' : reuse ? 'nearby-departures' : 'nearby-stops');
     try {
-      const data = await api('nearby-bus', params, controller.signal);
+      const data = await api('nearby-bus', params, controller.signal, onProgress);
       if (request !== state.nearbyBusRequest || !nearbyBusEnabled()) return;
       if (map.distance([p.lat, p.lon], [state.userLocation.lat, state.userLocation.lon]) > 25) return;
+      if (!state.onboard && !data.shortlistReused && typeof data.shortlistReused === 'boolean') {
+        const ids = (data.nearbyStops || []).map(stop => String(stop.id));
+        state.nearbyShortlist = ids.length ? { point: p, ids, at: Date.now() } : null;
+      }
       renderNearbyBus(data);
     } catch (error) {
       if (error.name === 'AbortError' || request !== state.nearbyBusRequest) return;
@@ -1258,7 +1330,13 @@
         mapToast('That stop has passed. Showing the next alighting stop.'); fetchNearbyBus(true); return;
       }
       if (state.onboard) mapToast(error.message || 'Onboard options unavailable. Choose another stop or retry.', true);
-    } finally { if (state.nearbyBusController === controller) state.nearbyBusController = null; }
+      else if (announced) mapToast('Nearby departures couldn’t load.', true, { run: () => fetchNearbyBus(true) });
+    } finally {
+      if (state.nearbyBusController === controller) {
+        state.nearbyBusController = null;
+        searchProgress('nearby', '');
+      }
+    }
   }
 
   function updateUserLocation(position) {
@@ -2498,10 +2576,13 @@
     const request = ++state.planNumber;
     $('plan-button').disabled = true;
     $('plan-button').firstElementChild.textContent = 'Finding your route…';
-    message(deadline ? 'Working back from your arrival time, including walking and transfers…' : 'Comparing departures, walking time, and connections…');
+    message('');
+    searchProgress('plan', 'endpoints');
     $('search-results').hidden = true;
     try {
-      const data = await api('plan', { from: `${state.origin.lat},${state.origin.lon}`, to: `${state.destination.lat},${state.destination.lon}`, ...searchPreferences(), ...(deadline ? { arriveBy: deadline } : {}) }, controller.signal);
+      const data = await api('plan', { from: `${state.origin.lat},${state.origin.lon}`, to: `${state.destination.lat},${state.destination.lon}`, ...searchPreferences(), ...(deadline ? { arriveBy: deadline } : {}) }, controller.signal, phase => {
+        if (request === state.planNumber) searchProgress('plan', phase);
+      });
       if (request !== state.planNumber) return;
       if (deadline) {
         data.journeys = data.mode === 'timetable' ? (data.journeys || []).filter(journey => Number.isFinite(Date.parse(journey.arrival)) && timeValue(journey.arrival) <= timeValue(deadline))
@@ -2541,6 +2622,7 @@
     } finally {
       if (request === state.planNumber) {
         if (state.planController === controller) state.planController = null;
+        searchProgress('plan', '');
         $('plan-button').disabled = false;
         $('plan-button').firstElementChild.textContent = 'Find my next ride';
       }
@@ -3360,6 +3442,9 @@
 
   window.Nextstop = {
     getMap: () => map,
+    requestPlan: (params, signal, onProgress) => api('plan', params, signal, phase => {
+      if (progressText[phase]) onProgress(progressText[phase]);
+    }),
     settingEnabled: key => settings[key],
     styleRoute,
     searchPreferences,

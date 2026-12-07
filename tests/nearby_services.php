@@ -21,13 +21,19 @@ try{
   $q=$db->prepare('INSERT INTO stop_times VALUES(?,?,?,?,?,?,?)');foreach([['ORIGIN',$s-300+$offset],[$stop,$s+120+$offset],[$end,$s+900+$offset]] as $i=>$row)$q->execute([$id,$row[0],($i+1)*10,$row[1],$row[1],$i===1?$pickup:0,0]);
   $q=$db->prepare('INSERT INTO shapes VALUES(?,?,?,?)');foreach([[-31.97,115.86],[-31.96,115.855],[-31.95,115.85],[-31.98,$end==='E'?115.88:115.82]] as $i=>$p)$q->execute([$id,$i,$p[0],$p[1]]);
  };
- foreach([['bus-east','B','BE','E','East'],['bus-west','B','BW','W','West'],['train-north','T','TN','E','North'],['train-south','T','TS','W','South'],['ferry-east','F','FE','E','East'],['ferry-west','F','FW','W','West']] as $r){$add(...$r);$add($r[0].'-later',$r[1],$r[2],$r[3],$r[4],600);}
- $add('bus-other-operator','B2','BE','E','East',900);$add('no-pickup','B','BE','E','East',-100,1);$add('out-of-radius','B','FAR','W','Outside',0);
+ foreach([['bus-east','B','BE','E','East'],['bus-west','B','BW','W','West'],['train-north','T','TN','E','North'],['train-south','T','TS','W','South'],['ferry-east','F','FE','E','East'],['ferry-west','F','FW','W','West']] as $r){$add(...[...$r,480]);$add($r[0].'-later',$r[1],$r[2],$r[3],$r[4],600);}
+ $add('bus-other-operator','B2','BE','E','East',900);$add('no-pickup','B','BE','E','East',-100,1);$add('seventh-stop','B','FAR','W','Outside',600);
+ $add('already-too-late','B','BW','W','West',-90);
  $transit=new Transit();$p=['lat'=>-31.95,'lon'=>115.85];$data=$transit->nearbyBus($p,$now);
- check($data['radius']===500,'search radius is 500 metres');check(count($data['services'])===6,'one next service per route destination, including both directions of all three modes');
+ check($data['radius']===500&&count($data['nearbyStops'])===6,'search stops expanding when the first area has six boarding stops');check(count($data['services'])===6,'one next service per route destination, including both directions of all three modes');
  $ids=array_column($data['services'],'tripId');foreach(['bus-east','bus-west','train-north','train-south','ferry-east','ferry-west'] as $id)check(in_array($id,$ids,true),'next direction is included: '.$id);
  check(!in_array('bus-other-operator',$ids,true),'duplicate public line and destination across operators are grouped');
- check(!in_array('no-pickup',$ids,true)&&!in_array('out-of-radius',$ids,true),'no-pickup and outside-radius services are excluded');
+ check(!array_intersect(['already-too-late','no-pickup','seventh-stop'],$ids),'buses missed on foot, no-pickup visits and the seventh closest stand are excluded');
+ $shortlist=array_column($data['nearbyStops'],'id');
+ $refreshed=$transit->nearbyBus($p,$now+30,'','',2000,[],$shortlist);
+ check($refreshed['shortlistReused']&&array_column($refreshed['nearbyStops'],'id')===$shortlist,'departures refresh using the previous six-stop shortlist');
+ $invalid=$transit->nearbyBus($p,$now,'','',2000,[],['missing-stop']);
+ check(!$invalid['shortlistReused']&&array_column($invalid['nearbyStops'],'id')===$shortlist,'an invalid shortlist is rebuilt');
  check(count(array_filter($data['services'],static fn($d)=>$d['mode']==='ferry'&&$d['stop']['distance']>400))===2,'ferry wharves beyond 100 metres and within 500 metres are included');
  $opposite=array_values(array_filter($data['services'],static fn($d)=>$d['tripId']==='train-south'))[0];
  $selected=$transit->nearbyBus($p,$now,'',$opposite['key']);
@@ -36,6 +42,12 @@ try{
  $fresh=new Transit();$far=$fresh->nearbyBus(['lat'=>-32.1,'lon'=>116.2],$now);
  check($far['services']===[]&&$far['stop']===null,'no nearby stop gives an empty response');
  check(count($transit->nearbyBus($p,$now,'','made-up-key')['services'])===6,'an unknown direction key cannot request an unrelated service');
+ $db->exec("UPDATE stops SET lat=-31.962 WHERE id='FW'; UPDATE stops SET lat=-31.969 WHERE id='FAR'");
+ $db->exec("UPDATE stop_times SET arrival=arrival+3300,departure=departure+3300 WHERE trip_id LIKE 'ferry-west%' AND seq>=20; UPDATE trips SET end=end+3300 WHERE id LIKE 'ferry-west%'");
+ $wider=(new Transit())->nearbyBus($p,$now);
+ check($wider['radius']===2000&&in_array('FW',array_column($wider['nearbyStops'],'id'),true)&&!in_array('FAR',array_column($wider['nearbyStops'],'id'),true),'search expands up to two kilometres and excludes stops beyond that distance');
+ $later=array_values(array_filter($wider['services'],static fn($d)=>$d['stopId']==='FW'));
+ check(count($later)===1&&$later[0]['later']&&$later[0]['tripId']==='ferry-west','a quiet stop shows its next later departure as a fallback');
  // Confirmed ride and actual alight-to-walk feasibility, without external providers.
  $db->exec("INSERT INTO routes VALUES('ON','RIDE',3);INSERT INTO stops VALUES('RO','Ride origin',-31.956,115.85),('AL','Alighting stand',-31.95,115.85),('RZ','Ride terminus',-31.947,115.85)");
  $db->prepare('INSERT INTO trips VALUES(?,?,?,?,?,?,?)')->execute(['onboard','ON','daily','Ride terminus','onboard',$s-300,$s+300]);
@@ -48,7 +60,7 @@ try{
  check($context['nextStop']['id']==='AL'&&$context['nextStop']['sequence']===20,'GPS progress resolves the next alighting visit ahead');
  check(strtotime($context['alightAt'])>$now,'alighting time includes the remaining ride');
  $ride=['trip'=>'onboard','date'=>$date,'after'=>0,'alight'=>0];
- $calls=[];$walker=static function($from,$to)use(&$calls){$calls[]=[$from,$to];return ['geometry'=>[[$from['lat'],$from['lon']],[$from['lat'],115.8499],[$to['lat'],$to['lon']]],'duration'=>500,'distance'=>625,'accessConnectors'=>[],'routing'=>'street'];};
+ $calls=[];$walker=static function($from,$to)use(&$calls){$calls[]=[$from,$to];return ['geometry'=>[[$from['lat'],$from['lon']],[$from['lat'],115.8499],[$to['lat'],$to['lon']]],'duration'=>520,'distance'=>650,'accessConnectors'=>[],'routing'=>'street'];};
  $explorer=new App\NearbyExplorer($fresh,$walker);
  $discovery=$explorer->explore($gps,'','',500,$ride,false,null,$now);
  check($discovery['centre']['id']==='AL'&&$discovery['radius']===300,'onboard search is centred 300 metres around the alighting stand, not mid-road GPS');

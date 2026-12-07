@@ -221,17 +221,25 @@ final class Transit
     {
         $key=Geo::walkingKey($from,$to);
         if (array_key_exists($key,$this->walkDurations)) {
-            return max(0,(int)ceil($this->walkDurations[$key]));
+            return $this->walkDurations[$key]===null ? PHP_INT_MAX : max(0,(int)ceil($this->walkDurations[$key]));
         }
         return (int)ceil(Geo::distance($from,$to)*1.3/1.25);
     }
 
-    private function nearby(array $point,float $radius=1500,bool $reverse=false): array
+    private function nearby(array $point,float $radius=1500,bool $reverse=false,bool $endpoint=false): array
     {
-        $key=json_encode([$point['lat'],$point['lon'],$radius],JSON_THROW_ON_ERROR);
+        $key=json_encode([$point['lat'],$point['lon'],$radius,$endpoint ? [$reverse,$this->searchModes] : null],JSON_THROW_ON_ERROR);
         if (!isset($this->nearbyStops[$key])) {
-            $q=$this->db->prepare('SELECT id,name,lat,lon FROM stops WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?');
-            $dlat=$radius/111000; $dlon=$radius/(111000*cos(deg2rad($point['lat'])));
+            $sql='SELECT s.id,s.name,s.lat,s.lon FROM stops s WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?';
+            if ($endpoint) {
+                $permission=$reverse ? 'st.dropoff=0' : 'st.pickup=0';
+                $direction=$reverse ? '<' : '>';
+                $sql.=" AND EXISTS (SELECT 1 FROM stop_times st JOIN trips t ON t.id=st.trip_id JOIN routes r ON r.id=t.route_id
+                    WHERE st.stop_id=s.id AND $permission".$this->searchModeSql()."
+                    AND EXISTS (SELECT 1 FROM stop_times other WHERE other.trip_id=t.id AND other.seq $direction st.seq))";
+            }
+            $q=$this->db->prepare($sql);
+            $dlat=$radius/110000; $dlon=$radius/(111000*cos(deg2rad($point['lat'])));
             $q->execute([$point['lat']-$dlat,$point['lat']+$dlat,$point['lon']-$dlon,$point['lon']+$dlon]);
             $this->nearbyStops[$key]=[];
             foreach ($q as $row) {
@@ -246,80 +254,138 @@ final class Transit
         foreach ($this->nearbyStops[$key] as $id) {
             $row=$this->stops[$id];
             // Only locations are cached: every planning round must use its newly verified walk times.
-            $row['walk']=$reverse ? $this->walkingSeconds($row,$point) : $this->walkingSeconds($point,$row); $out[]=$row;
+            $row['walk']=$reverse ? $this->walkingSeconds($row,$point) : $this->walkingSeconds($point,$row);
+            if ($row['walk']!==PHP_INT_MAX) { $out[]=$row; }
         }
         usort($out,static fn($a,$b)=>$a['walk']<=>$b['walk']);
         return array_slice($out,0,30);
     }
 
-    /** Next services in each destination group at the nearest stops for each mode. */
-    public function nearbyBus(array $point, ?int $now=null, string $stopId='', string $serviceKey='', int $radius=500, array $access=[]): array
+    private const NEARBY_STOP_LIMIT = 6;
+    private const NEARBY_WINDOW = 1800;
+    private const NEARBY_LATER_WINDOW = 86400;
+    private const NEARBY_TYPES = '(r.type IN (0,1,2,3,4) OR r.type BETWEEN 100 AND 199 OR r.type BETWEEN 700 AND 799 OR r.type BETWEEN 1000 AND 1099)';
+
+    /** Choose physical boarding stops before reading their departure times. */
+    private function nearbyBoardingStops(array $point, int $radius, array $knownStops): array
     {
-        $this->activeGuard(); $now ??= time();
-        if ($radius<100 || $radius>1000) { throw new \InvalidArgumentException('Choose a search radius between 100 and 1000 metres.'); }
-        $supported='(r.type IN (0,1,2,3,4) OR r.type BETWEEN 100 AND 199 OR r.type BETWEEN 700 AND 799 OR r.type BETWEEN 1000 AND 1099)';
-        $q=$this->db->prepare("SELECT s.id,s.name,s.lat,s.lon FROM stops s
-            WHERE s.lat BETWEEN ? AND ? AND s.lon BETWEEN ? AND ?
-            AND EXISTS (SELECT 1 FROM stop_times st JOIN trips t ON t.id=st.trip_id JOIN routes r ON r.id=t.route_id
-                WHERE st.stop_id=s.id AND st.pickup<>1 AND $supported
-                AND EXISTS (SELECT 1 FROM stop_times later WHERE later.trip_id=t.id AND later.seq>st.seq))");
-        $dlat=$radius/111000; $dlon=$radius/(111000*cos(deg2rad($point['lat'])));
-        $q->execute([$point['lat']-$dlat,$point['lat']+$dlat,$point['lon']-$dlon,$point['lon']+$dlon]);
-        $nearby=[];
-        foreach ($q as $row) {
-            $row['lat']=(float)$row['lat']; $row['lon']=(float)$row['lon']; $row['distance']=Geo::distance($point,$row);
-            if ($row['distance']<=$radius) { $nearby[]=array_merge($row,$this->publicStop((string)$row['id'])); }
-        }
-        usort($nearby,static fn($a,$b)=>($a['distance']<=>$b['distance']) ?: strcmp($a['id'],$b['id']));
-        $limited=count($nearby)>256; $nearby=array_slice($nearby,0,256);
-        $result=['stop'=>$nearby[0] ?? null,'nearbyStops'=>$nearby,'departure'=>null,'geometry'=>[],'vehicle'=>null,'services'=>[],
-            'generatedAt'=>date(DATE_ATOM,$now),'estimated'=>true,'radius'=>$radius,'centre'=>$point,'truncated'=>$limited,
-            'message'=>$nearby ? 'No reachable scheduled departures from nearby stops in the next six hours.' : "No boarding stop within $radius metres."];
-        if (!$nearby) { return $result; }
-        $stops=array_column($nearby,null,'id'); $rows=[];
-        $stopMarks=implode(',',array_fill(0,count($nearby),'?'));
-        foreach ($this->serviceDays($now,21600) as $day) {
-            $marks=implode(',',array_fill(0,count($day['ids']),'?'));
-            $direction=in_array('trip_directions',$this->metadataTables,true) ? '(SELECT direction_id FROM trip_directions WHERE trip_id=t.id)' : 'NULL';
-            $q=$this->db->prepare("SELECT t.id trip_id,t.route_id,t.headsign,t.shape_id,r.name route_name,r.type,st.stop_id,st.seq,st.arrival,st.departure,st.pickup,$direction direction_id,
-                (SELECT last.stop_id FROM stop_times last WHERE last.trip_id=t.id ORDER BY last.seq DESC LIMIT 1) terminal_id
-                FROM stop_times st JOIN trips t ON t.id=st.trip_id JOIN routes r ON r.id=t.route_id
-                WHERE st.stop_id IN ($stopMarks) AND st.pickup<>1 AND $supported
-                AND t.service_id IN ($marks) AND st.departure>=? AND st.departure<=?
-                AND EXISTS (SELECT 1 FROM stop_times later WHERE later.trip_id=t.id AND later.seq>st.seq)
-                ORDER BY st.departure,t.id");
-            $q->execute(array_merge(array_keys($stops),$day['ids'],[$now-$day['base'],$now+21600-$day['base']]));
-            foreach ($q as $row) {
-                if (($access['fromTripId'] ?? '')===$row['trip_id'] && ($access['serviceDate'] ?? '')===$day['date']) { continue; }
-                if ($access) {
-                    $walk=$access['walkSeconds'][$row['stop_id']] ?? (int)ceil($stops[$row['stop_id']]['distance']*1.3/1.25);
-                    $rule=$this->transferRules->between((string)($access['fromStopId'] ?? ''),$row['stop_id'],[
-                        'fromTripId'=>$access['fromTripId'] ?? '', 'fromRouteId'=>$access['fromRouteId'] ?? '',
-                        'toTripId'=>$row['trip_id'],'toRouteId'=>$row['route_id']]);
-                    $ready=(int)($access['arrival'] ?? $now)+max($walk+120,(int)$rule['minimumSeconds']);
-                    if (!$rule['allowed'] || $day['base']+(int)$row['departure']<$ready) { continue; }
+        $find = function (int $limit, array $ids = []) use ($point): array {
+            $select = 'SELECT s.id,s.lat,s.lon FROM stops s WHERE s.lat BETWEEN ? AND ? AND s.lon BETWEEN ? AND ?';
+            if ($ids) { $select .= ' AND s.id IN ('.implode(',',array_fill(0,count($ids),'?')).')'; }
+            $select .= ' AND EXISTS (SELECT 1 FROM stop_times st JOIN trips t ON t.id=st.trip_id JOIN routes r ON r.id=t.route_id
+                WHERE st.stop_id=s.id AND st.pickup<>1 AND '.self::NEARBY_TYPES.'
+                AND EXISTS (SELECT 1 FROM stop_times later WHERE later.trip_id=t.id AND later.seq>st.seq))';
+            $query=$this->db->prepare($select);
+            // Slightly generous bounding box. The geographic distance check is the actual limit.
+            $dlat=$limit/110000; $dlon=$dlat/cos(deg2rad($point['lat']));
+            $query->execute(array_merge([$point['lat']-$dlat,$point['lat']+$dlat,$point['lon']-$dlon,$point['lon']+$dlon],$ids));
+            $stops=[];
+            foreach ($query as $row) {
+                $distance=Geo::distance($point,$row);
+                if ($distance<=$limit) { $stops[]=['id'=>$row['id'],'distance'=>$distance]; }
+            }
+            usort($stops,static fn($a,$b)=>($a['distance']<=>$b['distance']) ?: strcmp($a['id'],$b['id']));
+            return $stops;
+        };
+        $rings=array_unique([min(500,$radius),min(1000,$radius),$radius]);
+        if ($knownStops) {
+            $stops=$find($radius,$knownStops);
+            if (count($stops)===count($knownStops)) {
+                $searched=$radius;
+                if (count($stops)===self::NEARBY_STOP_LIMIT) {
+                    foreach ($rings as $ring) {
+                        if (end($stops)['distance']<=$ring) { $searched=$ring; break; }
+                    }
                 }
-                $row['base']=$day['base']; $row['date']=$day['date']; $row['mode']=self::mode((int)$row['type']);
-                $row['stop']=$stops[$row['stop_id']]; $rows[]=$row;
+                return [$stops,$searched,true];
             }
         }
-        // Pick the nearest active platform/stand per mode, then include the other
-        // nearby direction(s) of its routes. No assumption about road-side bearing.
-        $anchors=[];
-        foreach ($rows as $row) {
-            $mode=$row['mode']; $stop=$row['stop'];
-            if (!isset($anchors[$mode]) || $stop['distance']<$stops[$anchors[$mode]]['distance']) { $anchors[$mode]=$stop['id']; }
+        foreach ($rings as $searched) {
+            $stops=$find($searched);
+            if (count($stops)>=self::NEARBY_STOP_LIMIT) { break; }
         }
-        foreach ($rows as $row) { if ($row['stop_id']===$stopId) { $anchors[$row['mode']]=$stopId; } }
-        $routes=[];
-        foreach ($rows as $row) { if ($row['stop_id']===($anchors[$row['mode']] ?? null)) { $routes[$row['mode']."\0".$row['route_name']]=true; } }
+        return [array_slice($stops,0,self::NEARBY_STOP_LIMIT),$searched,false];
+    }
+
+    /** Read departures in boarding order using the (stop_id, departure) index. */
+    private function nearbyDepartures(array $stop, array $day, int $from, int $to, array $access): \Generator
+    {
+        if ($from>$to || $to<$day['base']) { return; }
+        $marks=implode(',',array_fill(0,count($day['ids']),'?'));
+        $direction=in_array('trip_directions',$this->metadataTables,true) ? '(SELECT direction_id FROM trip_directions WHERE trip_id=t.id)' : 'NULL';
+        $q=$this->db->prepare("SELECT t.id trip_id,t.route_id,t.headsign,t.shape_id,r.name route_name,r.type,st.stop_id,st.seq,st.arrival,st.departure,st.pickup,$direction direction_id,
+                (SELECT last.stop_id FROM stop_times last WHERE last.trip_id=t.id ORDER BY last.seq DESC LIMIT 1) terminal_id
+            FROM stop_times st JOIN trips t ON t.id=st.trip_id JOIN routes r ON r.id=t.route_id
+            WHERE st.stop_id=? AND st.departure BETWEEN ? AND ? AND st.pickup<>1 AND ".self::NEARBY_TYPES."
+            AND t.service_id IN ($marks)
+            AND EXISTS (SELECT 1 FROM stop_times later WHERE later.trip_id=t.id AND later.seq>st.seq)
+            ORDER BY st.departure");
+        $q->execute(array_merge([$stop['id'],$from-$day['base'],$to-$day['base']],$day['ids']));
+        foreach ($q as $row) {
+            if (($access['fromTripId'] ?? '')===$row['trip_id'] && ($access['serviceDate'] ?? '')===$day['date']) { continue; }
+            if (isset($access['fromStopId'])) {
+                $rule=$this->transferRules->between((string)$access['fromStopId'],$row['stop_id'],[
+                    'fromTripId'=>$access['fromTripId'] ?? '', 'fromRouteId'=>$access['fromRouteId'] ?? '',
+                    'toTripId'=>$row['trip_id'],'toRouteId'=>$row['route_id']]);
+                if (!$rule['allowed'] || $day['base']+(int)$row['departure']<($access['arrival'] ?? $from)+(int)$rule['minimumSeconds']) { continue; }
+            }
+            $row['base']=$day['base']; $row['date']=$day['date']; $row['mode']=self::mode((int)$row['type']);
+            $row['stop']=$stop;
+            yield $this->nearbyDirectionKey($row) => $row;
+        }
+    }
+
+    private function nearbyDirectionKey(array $row): string
+    {
+        return substr(hash('sha256',$row['mode']."\0".$row['route_name']."\0".($row['headsign'] ?: $row['terminal_id'])."\0".($row['direction_id'] ?? '')),0,24);
+    }
+
+    /** The nearest six boarding stops, with a short window and one later service for quiet stops. */
+    public function nearbyBus(array $point, ?int $now=null, string $stopId='', string $serviceKey='', int $radius=2000, array $access=[], array $knownStops=[], ?callable $progress=null): array
+    {
+        $this->activeGuard(); $now ??= time();
+        if ($radius<100 || $radius>2000) { throw new \InvalidArgumentException('Choose a search radius between 100 and 2000 metres.'); }
+        if (count($knownStops)>self::NEARBY_STOP_LIMIT) { throw new \InvalidArgumentException('Choose up to six nearby stops.'); }
+        if ($progress && !$knownStops) { $progress('nearby-stops'); }
+        [$nearby,$searched,$reused]=$this->nearbyBoardingStops($point,$radius,$knownStops);
+        $nearby=array_map(fn($stop)=>$this->publicStop((string)$stop['id'])+$stop,$nearby);
+        $requestedStop=array_column($nearby,null,'id')[$stopId] ?? null;
+        $result=['stop'=>$requestedStop ?? $nearby[0] ?? null,'nearbyStops'=>$nearby,'departure'=>null,'geometry'=>[],'vehicle'=>null,'services'=>[],
+            'generatedAt'=>date(DATE_ATOM,$now),'estimated'=>true,'radius'=>$searched,'centre'=>$point,'shortlistReused'=>$reused,
+            'message'=>$nearby ? 'No reachable departures are in the timetable for these stops.' : "No boarding stop within $radius metres."];
+        if (!$nearby) { return $result; }
+        if ($progress) { $progress('nearby-departures'); }
         $groups=[];
-        foreach ($rows as $row) {
-            if (!isset($routes[$row['mode']."\0".$row['route_name']])) { continue; }
-            $key=substr(hash('sha256',$row['mode']."\0".$row['route_name']."\0".($row['headsign'] ?: $row['terminal_id'])."\0".($row['direction_id'] ?? '')),0,24);
-            $old=$groups[$key] ?? null;
-            if (!$old || $row['stop']['distance']<$old['stop']['distance']-.1
-                || (abs($row['stop']['distance']-$old['stop']['distance'])<=.1 && $row['base']+$row['departure']<$old['base']+$old['departure'])) { $groups[$key]=$row; }
+        $days=$this->serviceDays($now,self::NEARBY_LATER_WINDOW);
+        foreach ($nearby as $stop) {
+            $walk=$access['walkSeconds'][$stop['id']] ?? ($stop['distance']<0.5 ? 0 : (int)ceil($stop['distance']*1.3/1.25));
+            $reference=max($now,$access['arrival'] ?? $now);
+            $ready=$reference+$walk+($walk>0 || isset($access['fromStopId']) ? 120 : 0);
+            $until=$ready+self::NEARBY_WINDOW;
+            $atStop=[];
+            foreach ($days as $day) {
+                foreach ($this->nearbyDepartures($stop,$day,$ready,$until,$access) as $key=>$row) {
+                    if (!isset($atStop[$key]) || $row['base']+$row['departure']<$atStop[$key]['base']+$atStop[$key]['departure']) { $atStop[$key]=$row; }
+                }
+            }
+            $requiredKey=$stop['id']===$stopId ? $serviceKey : '';
+            if (!$atStop || ($requiredKey!=='' && !isset($atStop[$requiredKey]))) {
+                $later=null; $laterKey='';
+                foreach ($days as $day) {
+                    foreach ($this->nearbyDepartures($stop,$day,$until+1,$now+self::NEARBY_LATER_WINDOW,$access) as $key=>$row) {
+                        if ($requiredKey!=='' && $key!==$requiredKey) { continue; }
+                        if (!$later || $row['base']+$row['departure']<$later['base']+$later['departure']) { $later=$row; $laterKey=$key; }
+                        break;
+                    }
+                }
+                if ($later) { $atStop[$laterKey]=$later+['later'=>true]; }
+            }
+            foreach ($atStop as $key=>$row) {
+                $old=$groups[$key] ?? null;
+                // Keep the exact requested boarding stop for an explicit selection.
+                if (!$old || ($stopId!=='' && $row['stop_id']===$stopId)
+                    || ($old['stop_id']!==$stopId && !empty($old['later']) && empty($row['later']))) { $groups[$key]=$row; }
+            }
         }
         foreach ($groups as $key=>$trip) {
             $terminal=$this->stop($trip['terminal_id']);
@@ -327,22 +393,25 @@ final class Transit
                 'headsign'=>$trip['headsign'] ?: $terminal['name'],'destination'=>$terminal['name'],'mode'=>$trip['mode'],
                 'serviceDate'=>$trip['date'],'stopId'=>$trip['stop_id'],'stopName'=>$trip['stop']['name'],'stop'=>$trip['stop'],
                 'sequence'=>(int)$trip['seq'],'directionId'=>$trip['direction_id'],
-                'accessVerified'=>array_key_exists($trip['stop_id'],$access['walkSeconds'] ?? []),
+                'accessVerified'=>array_key_exists($trip['stop_id'],$access['walkSeconds'] ?? []),'later'=>!empty($trip['later']),
                 'arrival'=>date(DATE_ATOM,$trip['base']+(int)$trip['arrival']),
                 'departure'=>date(DATE_ATOM,$trip['base']+(int)$trip['departure']),'pickupType'=>(int)$trip['pickup']],
                 $this->routeStyle($trip['route_id'],$trip['route_name'],(int)$trip['type']));
         }
-        usort($result['services'],static fn($a,$b)=>($a['stop']['distance']<=>$b['stop']['distance']) ?: (strtotime($a['departure'])<=>strtotime($b['departure'])));
+        usort($result['services'],static fn($a,$b)=>($a['later']<=>$b['later']) ?: (($a['stop']['distance']<=>$b['stop']['distance']) ?: (strtotime($a['departure'])<=>strtotime($b['departure']))));
         if (!$result['services']) { return $result; }
         $selected=$result['services'][0];
-        foreach ($result['services'] as $service) { if ($service['key']===$serviceKey) { $selected=$service; break; } }
-        if (($access['requireKey'] ?? false) && ($selected['key']!==$serviceKey || $selected['stopId']!==$stopId)) {
-            $result['message']='No reachable departure in this direction at this stop in the next six hours.'; return $result;
+        foreach ($result['services'] as $service) {
+            if ($service['key']===$serviceKey || ($serviceKey==='' && $service['stopId']===$stopId)) { $selected=$service; break; }
+        }
+        $fixedSelection=$serviceKey!=='' && $requestedStop!==null;
+        if ((($access['requireKey'] ?? false) || $fixedSelection) && ($selected['key']!==$serviceKey || $selected['stopId']!==$stopId)) {
+            $result['message']='No reachable departure in this direction at the selected stop.'; return $result;
         }
         $result['stop']=$selected['stop']; $result['departure']=$selected;
         $result['geometry']=$this->shape($groups[$selected['key']]['shape_id']);
         $result['vehicle']=$this->approach($selected['tripId'],$selected['stopId'],$now,$selected['serviceDate'],$selected['departure']);
-        $result['message']='Next departures in each destination group at nearby boarding stops. Positions and arrivals are timetable estimates.';
+        $result['message']='Next reachable departures at nearby boarding stops. Positions and arrivals are timetable estimates.';
         return $result;
     }
 
@@ -572,24 +641,9 @@ final class Transit
             'phase'=>$phase,'upcoming'=>$notStarted,'estimated'=>true,'generatedAt'=>date(DATE_ATOM,$now)]);
     }
 
-    public function plan(array $from,array $to,int $now,array $walkDurations=[]): array
+    public function plan(array $from,array $to,int $now,array $walkDurations=[],bool $wide=false,?callable $progress=null): array
     {
-        $this->activeGuard();
-        $this->walkDurations=$walkDurations;
-        $journeys=[];
-        $first=$this->scan($from,$to,$now);
-        if ($first) { $journeys[]=$first; }
-        // A later first boarding offers a meaningful "skip this one" choice.
-        if ($first) {
-            foreach ($first['legs'] as $leg) {
-                if ($leg['mode']!=='walk') {
-                    $later=$this->scan($from,$to,$now,$leg['tripId']);
-                    if ($later && $later['id']!==$first['id']) { $journeys[]=$later; }
-                    break;
-                }
-            }
-        }
-        return ['journeys'=>$journeys,'mode'=>'timetable','message'=>$journeys ? 'Timetable journeys within the next 3 hours. Walking links are approximate; confirm safe access and crossings.' : 'No journey found within 3 hours and 1.5 km of each endpoint. Try another nearby stop or refresh the timetable.'];
+        return $this->journeyCandidates($from,$to,$now,null,$walkDurations,$wide,$progress);
     }
 
     public function transferRule(string $fromId,string $toId,array $context=[]): array
@@ -597,39 +651,126 @@ final class Transit
         return $this->transferRules->between($fromId,$toId,$context);
     }
 
-    /** Latest feasible departure for an appointment; pedestrian times are refined by StreetJourneys. */
-    public function planArrivingBy(array $from,array $to,int $now,int $deadline,array $walkDurations=[]): array
+    public function planArrivingBy(array $from,array $to,int $now,int $deadline,array $walkDurations=[],bool $wide=false,?callable $progress=null): array
     {
-        $this->activeGuard(); $this->walkDurations=$walkDurations;
-        $journeys=[]; $first=$this->scanArrivingBy($from,$to,$now,$deadline);
-        if ($first) {
-            $journeys[]=$first;
-            foreach ($first['legs'] as $leg) {
-                if ($leg['mode']==='walk') { continue; }
-                $other=$this->scanArrivingBy($from,$to,$now,$deadline,$leg['tripId']);
-                if ($other && $other['id']!==$first['id']) { $journeys[]=$other; }
-                break;
-            }
-        }
-        return ['journeys'=>$journeys,'mode'=>'timetable','message'=>$journeys ? '' : 'No feasible arrival found in the three hours before your appointment. Try an earlier arrival or a nearby public entrance.'];
+        return $this->journeyCandidates($from,$to,$now,$deadline,$walkDurations,$wide,$progress);
     }
 
-    private function scanArrivingBy(array $from,array $to,int $now,int $deadline,string $skipTrip=''): ?array
+    private function journeyCandidates(array $from,array $to,int $now,?int $deadline,array $walkDurations,bool $wide,?callable $progress): array
+    {
+        $this->activeGuard();
+        $this->walkDurations=$walkDurations;
+        if ($progress) { $progress($wide ? 'widening' : 'endpoints'); }
+        $origins=$this->nearby($from,2000,false,true);
+        $destinations=$this->nearby($to,2000,true,true);
+        $moreStops=count($origins)>6 || count($destinations)>6;
+        if ($progress) { $progress('direct'); }
+        // Direct trips only touch departures at endpoint stops. Include farther stops
+        // here so a single through service can compete without a second network scan.
+        $direct=$this->directJourney($from,$to,$now,$deadline,$origins,$destinations);
+        $starts=$wide ? $origins : array_slice($origins,0,6);
+        $ends=$wide ? $destinations : array_slice($destinations,0,6);
+        if ($progress) { $progress($deadline===null ? 'connections' : 'arrive-by'); }
+        $search=function (array $starts,array $ends,string $skip='',?array $seed=null) use ($from,$to,$now,$deadline): ?array {
+            return $deadline===null
+                ? $this->scan($from,$to,$now,$starts,$ends,$skip,$seed)
+                : $this->scanArrivingBy($from,$to,$now,$deadline,$starts,$ends,$skip,$seed);
+        };
+        $first=$search($starts,$ends,'',$direct);
+        if (!$first && !$wide && $moreStops) {
+            if ($progress) { $progress('widening'); }
+            $starts=$origins; $ends=$destinations; $wide=true;
+            $first=$search($starts,$ends);
+        }
+        $journeys=[];
+        if ($first) {
+            $journeys[]=$first;
+            // Keep a nearby direct alternative when it saves a change for a modest time cost.
+            $timeCost=$direct ? ($deadline===null
+                ? strtotime($direct['arrival'])-strtotime($first['arrival'])
+                : strtotime($first['departure'])-strtotime($direct['departure'])) : PHP_INT_MAX;
+            if ($direct && $first['transfers']>0 && $timeCost<=900) { $journeys[]=$direct; }
+            else {
+                foreach ($first['legs'] as $leg) {
+                    if ($leg['mode']==='walk') { continue; }
+                    $alternate=$search($starts,$ends,$leg['tripId']);
+                    if ($alternate && $alternate['id']!==$first['id']) { $journeys[]=$alternate; }
+                    break;
+                }
+            }
+        }
+        return ['journeys'=>$journeys,'mode'=>'timetable','widerStopsAvailable'=>$moreStops && !$wide,'searchedWider'=>$wide,
+            'message'=>$journeys ? '' : ($deadline===null ? 'No journey found in the next three hours. Try another time or a nearby entrance.'
+                : 'No feasible arrival found in the three hours before your appointment. Try an earlier arrival or a nearby public entrance.')];
+    }
+
+    private function directJourney(array $from,array $to,int $now,?int $deadline,array $origins,array $destinations): ?array
+    {
+        if (!$origins || !$destinations || !$this->searchModes) { return null; }
+        $origins=array_column($origins,null,'id'); $destinations=array_column($destinations,null,'id');
+        $fromMarks=implode(',',array_fill(0,count($origins),'?'));
+        $toMarks=implode(',',array_fill(0,count($destinations),'?'));
+        $earliest=$deadline===null ? $now : max($now,$deadline-10800);
+        $end=$deadline ?? $now+10800;
+        $best=null; $bestScore=PHP_INT_MAX;
+        foreach ($this->serviceDays($earliest,$end-$earliest) as $day) {
+            $marks=implode(',',array_fill(0,count($day['ids']),'?'));
+            $q=$this->db->prepare("SELECT t.id trip_id,t.route_id,t.headsign,t.shape_id,r.name route_name,r.type,
+                    a.stop_id from_id,b.stop_id to_id,a.departure,b.arrival
+                FROM stop_times a JOIN trips t ON t.id=a.trip_id JOIN routes r ON r.id=t.route_id
+                JOIN stop_times b ON b.trip_id=a.trip_id AND b.seq>a.seq
+                WHERE a.stop_id IN ($fromMarks) AND a.departure BETWEEN ? AND ? AND a.pickup=0
+                AND b.stop_id IN ($toMarks) AND b.dropoff=0 AND t.service_id IN ($marks)".$this->searchModeSql());
+            $q->execute(array_merge(array_keys($origins),[$earliest-$day['base'],$end-$day['base']],array_keys($destinations),$day['ids']));
+            foreach ($q as $ride) {
+                $start=$origins[$ride['from_id']]; $finish=$destinations[$ride['to_id']];
+                $board=$day['base']+(int)$ride['departure']; $alight=$day['base']+(int)$ride['arrival'];
+                $leave=$board-$start['walk']-($start['walk'] ? 120 : 0);
+                $arrive=$alight+$finish['walk'];
+                if ($leave<$earliest || $alight<$board || ($deadline!==null && $arrive>$deadline)) { continue; }
+                $score=$deadline===null ? $arrive : -$leave;
+                if ($score>=$bestScore) { continue; }
+                $bestScore=$score;
+                $best=[$ride,$day['date'],$start,$finish,$board,$alight,$deadline===null ? $now : $leave,$arrive];
+            }
+        }
+        if (!$best) { return null; }
+        [$ride,$date,$start,$finish,$board,$alight,$leave,$arrive]=$best;
+        $legs=[];
+        if ($start['walk']) { $legs[]=Demo::walk($from,$start,$leave,$leave+$start['walk']); }
+        $legs[]=array_merge(['mode'=>self::mode((int)$ride['type']),'tripId'=>$ride['trip_id'],'routeId'=>$ride['route_id'],'routeName'=>$ride['route_name'],
+            'headsign'=>$ride['headsign'],'serviceDate'=>$date,'from'=>$this->stop($start['id']),'to'=>$this->stop($finish['id']),'departure'=>date(DATE_ATOM,$board),
+            'arrival'=>date(DATE_ATOM,$alight),'geometry'=>Geo::slice($this->shape($ride['shape_id']),$start,$finish)],
+            $this->routeStyle($ride['route_id'],$ride['route_name'],(int)$ride['type']));
+        if ($finish['walk']) { $legs[]=Demo::walk($finish,$to,$alight,$arrive); }
+        $journey=['id'=>substr(hash('sha256',$ride['trip_id'].($deadline===null ? '-'.$arrive : '-'.$leave)),0,16),
+            'departure'=>date(DATE_ATOM,$leave),'arrival'=>date(DATE_ATOM,$arrive),'duration'=>$arrive-$leave,
+            'walkMinutes'=>(int)ceil(($start['walk']+$finish['walk'])/60),'transfers'=>0,'legs'=>$legs];
+        if ($deadline!==null) { $journey['arriveBy']=date(DATE_ATOM,$deadline); }
+        return $journey;
+    }
+
+    private function scanArrivingBy(array $from,array $to,int $now,int $deadline,array $starts,array $ends,string $skipTrip='',?array $seed=null): ?array
     {
         $earliest=max($now,$deadline-10800); $queries=[]; $args=[];
-        foreach ($this->serviceDays($earliest,max(0,$deadline-$earliest)) as $day) {
+        $direct=$this->walkingSeconds($from,$to); $best=$direct<=$this->directWalkLimit ? $deadline-$direct : PHP_INT_MIN;
+        if ($seed && strtotime($seed['departure'])>$best) { $best=strtotime($seed['departure']); }
+        else { $seed=null; }
+        $earliest=max($earliest,$best);
+        foreach ($earliest<=$deadline ? $this->serviceDays($earliest,$deadline-$earliest) : [] as $day) {
             $marks=implode(',',array_fill(0,count($day['ids']),'?'));
             $queries[]="SELECT c.*,c.departure+? dep,c.arrival+? arr,t.route_id,t.headsign,t.shape_id,r.name route_name,r.type,? || '-' || t.id AS service_key
                 FROM connections c JOIN trips t ON t.id=c.trip_id JOIN routes r ON r.id=t.route_id
                 WHERE t.service_id IN ($marks) AND c.departure>=? AND c.arrival<=? AND t.id<>?".$this->searchModeSql();
             $args=array_merge($args,[$day['base'],$day['base'],$day['date']],$day['ids'],[$earliest-$day['base'],$deadline-$day['base'],$skipTrip]);
         }
-        if (!$queries) { return null; }
-        $q=$this->db->prepare(implode(' UNION ALL ',$queries).' ORDER BY dep DESC,seq DESC'); $q->execute($args);
+        $connections=[];
+        if ($queries) {
+            $connections=$this->db->prepare(implode(' UNION ALL ',$queries).' ORDER BY dep DESC,seq DESC');
+            $connections->execute($args);
+        }
         $nodes=[]; $labels=[]; $onboard=[]; $near=[]; $directDepartures=[];
-        $origins=[];
-        foreach ($this->nearby($from) as $stop) { $origins[$stop['id']]=$stop; }
-        $direct=$this->walkingSeconds($from,$to); $best=$direct<=$this->directWalkLimit ? $deadline-$direct : PHP_INT_MIN;
+        $origins=array_column($starts,null,'id');
         $chosen=null; $access=null;
         $qualified=$this->transferRules->hasQualifiedRules();
         $label=static function(string $id,array $node,?int $index=null) use (&$nodes,&$labels,$qualified): void {
@@ -641,12 +782,12 @@ final class Transit
             if ($old!==null && $nodes[$old]['time']>=$node['time']) { return; }
             $index ??= count($nodes); $nodes[$index]=$node; $labels[$id][$key]=$index;
         };
-        foreach ($this->nearby($to,1500,true) as $stop) {
+        foreach ($ends as $stop) {
             $time=$deadline-$stop['walk'];
             $label($stop['id'],['time'=>$time,'next'=>null,'boardings'=>0,'nextRide'=>null,
                 'leg'=>$stop['walk'] ? Demo::walk($stop,$to,$time,$deadline) : null]);
         }
-        foreach ($q as $c) {
+        foreach ($connections as $c) {
             // Every earlier connection departs before our best complete origin
             // departure, so none can produce a later feasible start.
             if ($c['dep']<$best) { break; }
@@ -693,6 +834,7 @@ final class Transit
         }
         if ($best<$now) { return null; }
         $legs=[];
+        if ($chosen===null && $seed) { return $seed; }
         if ($chosen===null) { $legs[]=Demo::walk($from,$to,$best,$deadline); }
         else {
             if ($access['walk']) { $legs[]=Demo::walk($from,$access,$best,$best+$access['walk']); }
@@ -726,10 +868,14 @@ final class Transit
     }
 
     /** Earliest-arrival connection scan, with nearby walking transfers and immutable predecessor paths. */
-    private function scan(array $from,array $to,int $now,string $skipTrip=''): ?array
+    private function scan(array $from,array $to,int $now,array $starts,array $ends,string $skipTrip='',?array $seed=null): ?array
     {
-        $horizon=10800; $end=$now+$horizon; $queries=[]; $args=[]; $tripQueries=[]; $tripArgs=[];
-        foreach ($this->serviceDays($now,$horizon) as $day) {
+        $direct=$this->walkingSeconds($from,$to);
+        $bestArrival=$direct<=$this->directWalkLimit ? $now+$direct : PHP_INT_MAX;
+        if ($seed && strtotime($seed['arrival'])<$bestArrival) { $bestArrival=strtotime($seed['arrival']); }
+        else { $seed=null; }
+        $end=min($now+10800,$bestArrival); $queries=[]; $args=[]; $tripQueries=[]; $tripArgs=[];
+        foreach ($this->serviceDays($now,$end-$now) as $day) {
             $marks=implode(',',array_fill(0,count($day['ids']),'?'));
             if ($this->materializedTrips) {
                 // Join connections to one small active-trip table instead of repeatedly
@@ -770,15 +916,12 @@ final class Transit
             $nodes[$index]=$node; $labels[$stopId][$key]=$index;
             return true;
         };
-        foreach ($this->nearby($from) as $stop) {
+        foreach ($starts as $stop) {
             $label($stop['id'],['time'=>$now+$stop['walk'],'prev'=>null,'leg'=>Demo::walk($from,$stop,$now,$now+$stop['walk']),'initial'=>true,'boardingBuffer'=>$stop['walk']>0 ? 120 : 0,'boardings'=>0]);
         }
         $dest=[];
-        foreach ($this->nearby($to,1500,true) as $stop) { $dest[$stop['id']]=$stop['walk']; }
-        $bestArrival=PHP_INT_MAX; $bestIdx=null; $bestStop=null;
-        // Walking-only is allowed locally, never fabricated as a bus journey.
-        $direct=$this->walkingSeconds($from,$to);
-        if ($direct<=$this->directWalkLimit) { $bestArrival=$now+$direct; }
+        foreach ($ends as $stop) { $dest[$stop['id']]=$stop['walk']; }
+        $bestIdx=null; $bestStop=null;
         foreach ($connections as $c) {
             if ($c['departure']>$bestArrival) { break; }
             $prev=$onboard[$c['key']] ?? null;
@@ -828,6 +971,7 @@ final class Transit
             }
         }
         if ($bestIdx===null) {
+            if ($seed) { return $seed; }
             if ($direct>$this->directWalkLimit) { return null; }
             $legs=[Demo::walk($from,$to,$now,$now+$direct)];
         } else {

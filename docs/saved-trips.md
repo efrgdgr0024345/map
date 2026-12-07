@@ -17,8 +17,8 @@ route cache. Clearing browser site data also removes them. Invalid saved data is
 discarded; unavailable browser storage does not block ordinary planning.
 
 In map-only mode every found nearby service direction is listed in a compact,
-scrolling panel rather than a four-card limit. For GPS searches with a 500 m
-radius, the map draws each found trip's exact route/shape pair from the public
+scrolling panel. For GPS searches, the map draws each found trip's exact
+route/shape pair from the public
 route catalogue. It does not draw unrelated variants of the same route. The map
 keeps its current camera; selecting a service still focuses its stop and route.
 Onboard and selected-journey views keep their existing scope.

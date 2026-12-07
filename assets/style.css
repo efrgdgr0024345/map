@@ -175,3 +175,7 @@ body.map-only .leaflet-bottom.leaflet-right{bottom:0!important;max-width:100%}bo
 .settings-showers summary{min-height:44px;padding:12px 4px;color:#14615a;font-weight:750;cursor:pointer}
 .shower-location-button{display:block;width:100%;min-height:46px;margin:3px 0;padding:8px 10px;border:1px solid #dfe7db;border-radius:8px;background:#f5f8f4;color:var(--ink);text-align:left;font:inherit;font-weight:750;cursor:pointer}
 .shower-location-button small{display:block;margin-top:2px;color:#52604f;font-weight:400}
+
+.search-progress{position:absolute;z-index:850;top:82px;left:50%;transform:translateX(-50%);max-width:calc(100% - 72px);margin:0;padding:8px 14px;border:1px solid #dce7d7;border-radius:20px;background:#fff;color:#1f3422;box-shadow:0 2px 12px #14201d25;font-size:13px;font-weight:700;line-height:1.25;text-align:center;pointer-events:none}
+.map-only .search-progress{top:auto;bottom:max(36px,calc(env(safe-area-inset-bottom) + 20px))}
+@media(max-width:760px){.search-progress{top:68px}}
