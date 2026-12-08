@@ -14,7 +14,7 @@ A clean, mobile-friendly Perth public transport map built with PHP, Leaflet and 
 - The latest trip search resumes on this device after closing the page, with the same places and map view and freshly checked departures. Clear cancels it. Map-only mode lists every found nearby direction and draws the matching route shapes. See [saved trips](docs/saved-trips.md).
 
 - **Arrive by** in the main phone trip form plans backwards from when you need to be at the destination. Native Perth date/time pickers and quick arrival shortcuts lead to a clear **Leave by** result, including checked walking and transfers. Impossible or past arrival deadlines are explained. See [arrival planning](docs/arrival-planning.md).
-- **Route logic** (`routelogic.php`, linked under About) streams the existing Leave now search as you pick two points. The timeline lists stop shortlists, timetable scans, pedestrian lookups, candidate verification and the chosen journey. Overlapping lines are offset in the combined view. Select a path to view its actual position, or select a failed lookup to see the endpoints it checked.
+- **Route logic** (`routelogic.php`, linked under About) streams the existing Leave now search as you pick two points. The map follows the current step and highlights the chosen journey. The timeline keeps all stop shortlists, timetable scans and walking checks, with exact positions on inspection and separate views for walking attempts and all paths.
 
 - Optional **Open in Uber** card for the actively followed real journey when its final walk exceeds three minutes. Shows a rough AUD range and walking minutes avoided; the official Uber app/mobile website confirms pickup, fare and booking. See [last-mile settings](docs/last-mile-uber.md).
 

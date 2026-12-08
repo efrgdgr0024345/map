@@ -149,6 +149,30 @@ try {
     sjCheck(count($transfers['journeys'])===1 && $transferRides[1]['tripId']==='safe-transfer','longer pedestrian transfers reject a missed connection while preserving a feasible alternative');
     sjCheck($transfers['journeys'][0]['transfers']===1 && $transfers['journeys'][0]['walkMinutes']===5,'verified transfer counts and walk minutes remain consistent');
 
+    $tight=[]; $reachable=null; $unneeded=[];
+    for ($choice=1;$choice<=3;$choice++) {
+        $board=['id'=>'start'.$choice,'lat'=>-31.949,'lon'=>115.849+$choice*.001];
+        $out=['id'=>'out'.$choice,'lat'=>-31.949,'lon'=>115.88+$choice*.001];
+        $in=['id'=>'transfer'.$choice,'lat'=>-31.948,'lon'=>$out['lon']];
+        $end=['id'=>'end'.$choice,'lat'=>-31.95,'lon'=>115.901+$choice*.001];
+        $depart=$now+($choice===3 ? 1440 : 1140);
+        $candidate=sjJourney([Demo::walk($home,$board,$now,$now+90),
+            sjRide('feeder'.$choice,$board,$out,$now+600,$now+900),Demo::walk($out,$in,$now+900,$now+960),
+            sjRide('onward'.$choice,$in,$end,$depart,$depart+600),Demo::walk($end,$goal,$depart+600,$depart+690)]);
+        if ($choice===3) { $reachable=$candidate; }
+        else { $tight[]=$candidate; $unneeded[]=Geo::walkingKey($end,$goal); }
+    }
+    $fallback=sjService(static fn($from,$to,$at,$overrides,$round)=>sjResponse($round===1 ? $tight : [$reachable]));
+    $fallbackCalls=[];
+    $fallbackRouter=static function(array $from,array $to) use (&$fallbackCalls):array {
+        $fallbackCalls[]=Geo::walkingKey($from,$to);
+        return sjProvider($from,$to,str_starts_with($to['id'] ?? '','transfer') ? 240 : 90);
+    };
+    $fallbackResult=StreetJourneys::plan($fallback,$home,$goal,$now,$fallbackRouter,static fn()=>0.0);
+    sjCheck(count($fallbackCalls)===7&&!array_intersect($fallbackCalls,$unneeded),'a confirmed missed transfer skips later walking checks and saves work for the next pass');
+    $fallbackRides=array_column(array_filter($fallbackResult['journeys'][0]['legs'] ?? [],static fn($leg)=>$leg['mode']!=='walk'),'tripId');
+    sjCheck($fallbackRides===['feeder3','onward3'],'walking checks left after two missed transfers verify a feasible fallback within the same cap');
+
     $walkOnly=sjService(static fn()=>sjResponse([sjJourney([Demo::walk($home,$a,$now,$now+100)])]));
     $walking=StreetJourneys::plan($walkOnly,$home,$a,$now,static fn($from,$to)=>sjProvider($from,$to,180));
     sjCheck($walking['journeys'][0]['leaveAt']===null && $walking['journeys'][0]['boardingAt']===null && $walking['journeys'][0]['walkToBoardSeconds']===0,'a walking-only journey does not invent a transit boarding or leave deadline');

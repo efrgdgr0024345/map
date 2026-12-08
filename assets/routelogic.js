@@ -27,7 +27,8 @@
   const location = point => [point.lat, point.lon];
   const duration = seconds => seconds < 60 ? `${seconds} sec` : `${Math.round(seconds / 60)} min`;
   const state = { from: null, to: null, pick: 'from', request: null, paths: new Map(), stops: [], sample: null,
-    focus: null, selected: null, alternate: null, selectedWalks: new Set(), drawFrame: 0, autoFit: true, fitting: false };
+    focus: null, view: 'follow', current: null, lastRejected: null, complete: false, selected: null, alternate: null,
+    selectedWalks: new Set(), drawFrame: 0, autoFit: true, fitting: false };
 
   function updateControls() {
     $('pick-start').setAttribute('aria-pressed', String(state.pick === 'from'));
@@ -36,8 +37,14 @@
     $('finish-coordinate').textContent = state.to ? label(state.to) : 'Pick a point';
     $('use-centre').disabled = !state.pick;
     $('stop-trace').hidden = !state.request;
+    $('retry-trace').hidden = Boolean(state.pick || state.request || !state.from || !state.to);
     $('clear-trace').disabled = !state.from && !state.to;
-    $('show-all-paths').disabled = !state.focus && !state.paths.size;
+    $('trace-view').disabled = !state.paths.size && !state.request;
+    $('back-to-view').hidden = !state.focus;
+    $('trace-map-hint').textContent = state.focus ? 'Showing this step at its mapped location.'
+      : state.view !== 'follow' ? 'Close paths are spread apart. Select a step for its exact position.'
+        : state.paths.has('result') ? 'Showing the chosen journey.'
+          : state.complete ? 'Select a search step to inspect it on the map.' : 'The map follows the current step.';
     $('trace-map').classList.toggle('is-picking', Boolean(state.pick));
   }
 
@@ -59,7 +66,7 @@
   function shiftedLine(geometry, pixels) {
     if (!pixels) return geometry;
     const zoom = map.getZoom();
-    const points = geometry.map(point => map.project(point, zoom));
+    const points = L.LineUtil.simplify(geometry.map(point => map.project(point, zoom)), 2);
     const first = points[0], end = points.at(-1);
     const direction = first.x < end.x || (first.x === end.x && first.y <= end.y) ? 1 : -1;
     return points.map((point, index) => {
@@ -69,48 +76,54 @@
     });
   }
 
+  function visiblePaths() {
+    const selected = state.paths.has('result') ? 'result' : null;
+    if (state.focus) {
+      const key = state.focus.path === state.selected && selected ? selected : state.focus.path;
+      return key && state.paths.has(key) ? [[key, state.paths.get(key)]] : [];
+    }
+    if (state.view === 'follow') {
+      const key = selected || state.current;
+      return key && state.paths.has(key) ? [[key, state.paths.get(key)]] : [];
+    }
+    if (state.view === 'walks') return [...state.paths].filter(([key, path]) => key.startsWith('walk:') && !path.skipped);
+    return [...state.paths].filter(([key, path]) => key !== state.selected && path.state !== 'used' && !path.skipped);
+  }
+
   function draw() {
     state.drawFrame = 0;
     drawing.clearLayers();
-    const only = state.focus?.path;
-    if (!state.focus) {
+    const paths = visiblePaths();
+    if (!state.focus && state.view === 'follow' && !state.current && !state.complete) {
       for (const stop of state.stops) {
         L.circleMarker(location(stop), { radius: stop.shortlisted ? 5 : 3, color: stop.side === 'start' ? '#245a85' : '#6c3e90',
           weight: 1.5, fillOpacity: stop.shortlisted ? .53 : .18 }).bindTooltip(label(stop)).addTo(drawing);
       }
     }
-    const combined = !state.focus && state.paths.size > 1;
-    for (const [key, path] of state.paths) {
-      if (key === 'result') continue;
-      if (state.focus && key !== only) continue;
-      if (!state.focus && (key === state.selected || path.state === 'used')) continue;
-      if (only && key === state.selected) continue;
+    const combined = !state.focus && paths.length > 1;
+    const spacing = Math.min(5, 12 / Math.ceil(paths.length / 2));
+    for (const [index, [key, path]] of paths.entries()) {
       const color = pathColor(path);
-      const lane = path.lane % 2 ? -(path.lane + 1) / 2 : path.lane / 2 + 1;
-      const offset = combined ? lane * 8 : 0;
+      const lane = index % 2 ? -(index + 1) / 2 : index / 2 + 1;
+      const offset = combined ? lane * spacing : 0;
       const segments = path.segments || [];
       for (const segment of segments) {
         if (!segment.geometry || segment.geometry.length < 2) continue;
-        L.polyline(shiftedLine(segment.geometry, offset), { color, weight: 3.5, opacity: .86,
+        if (key === 'result') {
+          L.polyline(segment.geometry, { pane: 'traceChosen', color: '#fff', weight: 8, opacity: .93, interactive: false }).addTo(drawing);
+          L.polyline(segment.geometry, { pane: 'traceChosen', color, weight: 5, opacity: .98,
+            dashArray: segment.access ? '3 6' : null, interactive: false }).addTo(drawing);
+        } else L.polyline(shiftedLine(segment.geometry, offset), { color, weight: combined ? 2.5 : 4, opacity: combined ? .62 : .94,
           dashArray: segment.mode === 'walk' ? '5 5' : null, interactive: false }).addTo(drawing);
       }
       if (segments.every(segment => !segment.geometry?.length) && path.points) {
         for (const point of path.points) {
-          L.circleMarker(location(point), { color, radius: 7 + (combined ? Math.abs(lane) : 0), weight: 2, fillOpacity: .1,
+          L.circleMarker(location(point), { color, radius: 7 + Math.abs(offset) / 2, weight: 2, fillOpacity: .1,
             dashArray: path.state === 'rejected' ? '4 4' : null, interactive: false }).addTo(drawing);
         }
       }
     }
-    const selected = state.paths.get('result');
-    if (selected && (!state.focus || only === 'result' || only === state.selected)) {
-      for (const leg of selected.segments) {
-        if (!leg.geometry || leg.geometry.length < 2) continue;
-        L.polyline(leg.geometry, { pane: 'traceChosen', color: '#fff', weight: 8, opacity: .93, interactive: false }).addTo(drawing);
-        L.polyline(leg.geometry, { pane: 'traceChosen', color: pathColor(selected), weight: 5, opacity: .98,
-          dashArray: leg.access ? '3 6' : null, interactive: false }).addTo(drawing);
-      }
-    }
-    const sample = state.focus?.point || (!state.focus ? state.sample : null);
+    const sample = state.focus?.point || (!state.focus && state.view === 'follow' && !state.current ? state.sample : null);
     if (sample) L.circleMarker(location(sample), { radius: 10, color: '#284d42', fillOpacity: .13, weight: 2 }).bindTooltip(label(sample)).addTo(drawing);
   }
 
@@ -125,13 +138,13 @@
     state.fitting = false;
   }
 
-  function fitAllPaths() {
+  function fitVisiblePaths(force = false) {
     const points = [state.from, state.to].filter(Boolean).map(location);
-    for (const path of state.paths.values()) {
+    for (const [, path] of visiblePaths()) {
       for (const point of path.points || []) points.push(location(point));
       for (const leg of path.segments || []) for (const point of leg.geometry || []) points.push(point);
     }
-    fit(points);
+    if (force || (points.length && !map.getBounds().pad(-.04).contains(L.latLngBounds(points)))) fit(points);
   }
 
   function inspectPath(key) {
@@ -189,8 +202,7 @@
     const path = state.paths.get(key) || { lane: state.paths.size, state: 'candidate' };
     Object.assign(path, patch);
     state.paths.set(key, path);
-    $('show-all-paths').disabled = false;
-    if (!state.focus && state.autoFit && (patch.segments || patch.state === 'rejected')) fitAllPaths();
+    if (!state.focus && state.autoFit && (patch.segments || patch.state === 'rejected')) fitVisiblePaths();
     queueDraw();
     return path;
   }
@@ -216,6 +228,7 @@
     const candidate = event.candidate;
     if (!candidate) { row(event, title, 'No complete path found.'); return; }
     const key = `journey:${candidate.id}`;
+    if (state.paths.get(key)?.state !== 'rejected') state.current = key;
     const path = rememberPath(key, candidate.segments ? { segments: candidate.segments, points: candidate.segments.flatMap(leg => [leg.from, leg.to]) } : {});
     row(event, title, `Arrives ${time(candidate.arrival)} · ${candidate.transfers} changes · ${candidate.walkMinutes} min estimated walking.`,
       { path: key, color: pathColor(path), details: candidate.segments && journeyLegs(candidate.segments) });
@@ -229,13 +242,25 @@
   };
   const walkingStages = { 'request-cache': 'Reused a walk from this request', 'public-stop-cache': 'Loaded a cached public-stop walk',
     'provider-queue': 'Waiting for the walking service', 'provider-request': 'Asked the pedestrian router for a path', 'provider-verify': 'Checking the returned path and access points' };
+  const walkingLimits = { 'lookup-limit': 'Walking check limit reached.', 'search-time': 'Total search time limit reached.',
+    'walking-time': 'Time limit for walking checks reached.' };
+
+  function timingShortfall(event) {
+    const seconds = Math.round((Date.parse(event.ready) - Date.parse(event.departure)) / 1000);
+    if (!(seconds > 0)) return '';
+    const minutes = Math.floor(seconds / 60), remainder = seconds % 60;
+    const late = [minutes && `${minutes} min`, remainder && `${remainder} sec`].filter(Boolean).join(' ');
+    return ` Needed ${late} more${event.point ? ` at ${label(event.point)}` : ''}. Departs ${time(event.departure)}.`;
+  }
 
   function recordWalk(event) {
     const key = `walk:${event.id}`;
+    if (event.type !== 'walk-skipped') state.current = key;
     const path = rememberPath(key, { points: [event.from, event.to] });
     const route = `${label(event.from)} → ${label(event.to)}`;
     const options = { path: key, color: pathColor(path) };
     if (event.type === 'walk-start') {
+      path.skipped = false;
       status.textContent = `Checking walking attempt ${event.attempt}…`;
       row(event, `Walking attempt ${event.attempt}`, route, options);
     } else if (event.type === 'walk-provider') row(event, walkingStages[event.stage], route, options);
@@ -247,7 +272,10 @@
       const reason = event.reason === 'no_segment' ? 'An endpoint is away from a mapped footpath.' : event.reason === 'no_route' ? 'No connected path was returned.' : 'The walking service could not verify a path.';
       row(event, 'Walking attempt failed', `${route} · ${reason}`, { path: key, color: pathColor(path) });
     } else if (event.type === 'walk-reused') row(event, event.failed ? 'Previous failed lookup skipped' : 'Verified walk reused', route, options);
-    else row(event, 'Walk skipped', `${route} · Walking lookup budget reached.`, options);
+    else {
+      path.skipped = event.reason || 'lookup-limit';
+      row(event, 'Walking check skipped', `${route} · ${walkingLimits[path.skipped]}`, options);
+    }
   }
 
   function record(event) {
@@ -255,12 +283,15 @@
     switch (event.type) {
       case 'search': row(event, 'Started journey search', `${time(event.time)} Perth time · ${event.modes.join(', ') || 'walking'}.`); break;
       case 'demo': row(event, 'Using the demo timetable', 'The timetable database is unavailable.'); break;
-      case 'round': row(event, `Planning pass ${event.round}`, event.wide ? 'Checking the wider stop list.' : 'Starting with the closest stops.'); break;
+      case 'round':
+        state.current = null;
+        row(event, `Planning pass ${event.round}`, event.wide ? 'Checking the wider stop list.' : 'Starting with the closest stops.'); queueDraw(); break;
       case 'stops': recordStops(event); break;
       case 'direct-start': status.textContent = 'Checking direct services…'; row(event, 'Checking direct services', 'Looking for trips that serve both ends without a transfer.'); break;
       case 'direct-count': row(event, 'Direct services checked', `${event.examined.toLocaleString()} boarding and alighting pairs · ${event.feasible.toLocaleString()} feasible with the current walk times.`); break;
       case 'direct-result': recordCandidate(event, 'Direct search result'); break;
       case 'scan-start':
+        state.current = null; state.sample = null; queueDraw();
         status.textContent = event.direction === 'reverse' ? 'Checking connections from the arrival deadline…' : 'Checking timetable connections…';
         row(event, event.alternate ? 'Searching for an alternative' : 'Scanning timetable connections', `${event.direction === 'reverse' ? 'Backward from the arrival deadline' : 'Forward in departure order'} · ${event.startCount} start stops · ${event.endCount} destination stops.`); break;
       case 'scan-progress':
@@ -282,13 +313,21 @@
       case 'refinement-finished': row(event, 'Walking refinement finished', event.reason === 'unchanged' ? 'The walk times confirmed the timetable plan.' : 'No new walks were checked in this pass.'); break;
       case 'verify-start': status.textContent = 'Checking which journeys are feasible…'; row(event, 'Verifying the final journeys', `${event.candidates} candidate journeys to check.`); break;
       case 'candidate-rejected': {
-        const key = `journey:${event.id}`, path = rememberPath(key, { state: 'rejected' });
-        const timing = event.ready ? ` Ready at ${time(event.ready)} · departs ${time(event.departure)}.` : '';
-        row(event, 'Candidate rejected', `${failures[event.reason] || 'This journey did not pass verification.'}${timing}`, { path: key, color: pathColor(path) }); break;
+        const key = `journey:${event.id}`;
+        if (event.reason !== 'unverified-walk' || !state.lastRejected) state.lastRejected = key;
+        state.current = key;
+        const path = rememberPath(key, { state: 'rejected' });
+        const walk = state.paths.get(`walk:${event.walkId}`);
+        const reason = walk?.skipped ? `A required walk was skipped. ${walkingLimits[walk.skipped]}` : failures[event.reason];
+        row(event, 'Candidate rejected', `${reason || 'This journey did not pass verification.'}${timingShortfall(event)}${event.early ? ' Later walks were skipped for this candidate.' : ''}`,
+          { path: key, color: pathColor(path) }); break;
       }
-      case 'candidate-verified':
-        rememberPath(`journey:${event.id}`, { state: 'verified' });
-        row(event, 'Candidate verified', `Arrives ${time(event.arrival)}.`, { path: `journey:${event.id}` }); break;
+      case 'candidate-verified': {
+        const key = `journey:${event.id}`;
+        state.current = key;
+        rememberPath(key, { state: 'verified' });
+        row(event, 'Candidate verified', `Arrives ${time(event.arrival)}.`, { path: key }); break;
+      }
       case 'selection':
         state.selected = event.chosen ? `journey:${event.chosen}` : null;
         state.alternate = event.alternate ? `journey:${event.alternate}` : null;
@@ -298,12 +337,17 @@
   }
 
   function displayResult(result) {
-    state.sample = null;
+    state.sample = null; state.complete = true;
     const elapsedMs = performance.now() - state.request.started;
     const chosen = result.journeys?.[0];
     if (!chosen) {
+      state.current = state.lastRejected || state.current;
       status.textContent = 'Search finished without a verified journey.';
-      row({ elapsedMs }, 'No journey found', result.message || 'The planner did not find a feasible journey.');
+      const limited = [...state.paths.values()].find(path => path.skipped);
+      const message = limited && !result.walkingIssue && result.message?.startsWith('A safe walking connection')
+        ? `${walkingLimits[limited.skipped]} The remaining candidates still had unchecked walks.` : result.message;
+      row({ elapsedMs }, 'No journey found', message || 'No feasible journey was found in the search window.');
+      if (!state.focus && state.autoFit) fitVisiblePaths(true);
       queueDraw(); return;
     }
     for (const [key, path] of state.paths) if (state.selectedWalks.has(key)) path.state = 'used';
@@ -314,6 +358,7 @@
     status.textContent = `${demo ? 'Demo journey' : 'Journey chosen'} · arrives ${time(chosen.arrival)}.`;
     row({ elapsedMs }, demo ? 'Illustrative journey' : 'Chosen journey', `${Math.round(chosen.duration / 60)} min · arrives ${time(chosen.arrival)}.`,
       { path: 'result', color: demo ? colors[0] : green, details: journeyLegs(chosen.legs) });
+    if (!state.focus && state.autoFit) fitVisiblePaths(true);
   }
 
   function abortSearch(message) {
@@ -327,6 +372,7 @@
     abortSearch();
     state.paths.clear(); state.stops = []; state.sample = null;
     state.focus = null; state.selected = null; state.alternate = null; state.selectedWalks.clear();
+    state.current = null; state.lastRejected = null; state.complete = false;
     state.autoFit = true;
     log.replaceChildren();
     updateControls(); queueDraw();
@@ -384,7 +430,13 @@
     status.textContent = 'Tap the map to set your starting point.';
   });
   $('stop-trace').addEventListener('click', () => abortSearch('Search stopped.'));
-  $('show-all-paths').addEventListener('click', () => { state.focus = null; state.autoFit = true; fitAllPaths(); updateFocus(); });
+  $('retry-trace').addEventListener('click', runSearch);
+  function showView() {
+    state.focus = null; state.autoFit = true;
+    fitVisiblePaths(true); updateFocus();
+  }
+  $('trace-view').addEventListener('change', event => { state.view = event.target.value; showView(); });
+  $('back-to-view').addEventListener('click', showView);
   map.on('click', event => selectPoint(event.latlng));
   map.on('dragstart zoomstart', () => { if (!state.fitting) state.autoFit = false; });
   map.on('zoomend', queueDraw);

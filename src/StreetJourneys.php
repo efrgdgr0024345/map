@@ -33,7 +33,7 @@ final class StreetJourneys
         }
         $clock ??= static fn(): float => hrtime(true)/1_000_000_000;
         $started=(float)$clock(); $lookups=0; $routingSeconds=0.0; $lastPlanSeconds=0.0;
-        $paths=[]; $durations=[]; $failed=[]; $issues=[]; $pool=[];
+        $paths=[]; $durations=[]; $failed=[]; $issues=[]; $pool=[]; $discarded=[];
         $response=['mode'=>'timetable','journeys'=>[],'message'=>'No upcoming journey was found.'];
         $limited=false; $providerFailed=false; $wide=false;
         for ($round=0;$round<self::MAX_ROUNDS;$round++) {
@@ -57,13 +57,11 @@ final class StreetJourneys
             $added=0; $changed=false;
             foreach ($candidates as $journey) {
                 $trace?->candidate('candidate',$journey);
-                $legs=$journey['legs'] ?? [];
-                // Check access at both ends before intermediate transfer walks.
-                if (count($legs)>2) {
-                    $last=array_pop($legs);
-                    array_splice($legs,1,0,[$last]);
-                }
-                foreach ($legs as $leg) {
+                $journeyKey=self::candidateKey($journey);
+                if (isset($discarded[$journeyKey])) { continue; }
+                // Verify in travel order so a missed boarding or transfer never
+                // uses a lookup for a walk later in the rejected journey.
+                foreach ($journey['legs'] ?? [] as $leg) {
                     if (($leg['mode'] ?? '')!=='walk') { continue; }
                     if (self::zeroWalk($leg)) { $trace?->emit('skip-same-stop',['point'=>$leg['from']]); continue; }
                     $key=Geo::walkingKey($leg['from'],$leg['to']);
@@ -71,10 +69,22 @@ final class StreetJourneys
                     if (isset($paths[$key]) || isset($failed[$key])) {
                         $trace?->emit('walk-reused',$observed+['failed'=>isset($failed[$key])]); continue;
                     }
-                    $remaining=self::MAX_SECONDS-((float)$clock()-$started);
-                    if ($lookups>=self::MAX_LOOKUPS || $remaining<self::ROUTER_TIMEOUT_SECONDS
-                        || self::MAX_ROUTING_SECONDS-$routingSeconds<self::ROUTER_TIMEOUT_SECONDS) {
-                        $limited=true; $trace?->emit('walk-skipped',$observed); continue;
+                    $elapsed=(float)$clock()-$started;
+                    $readyNow=$now+max(0,(int)floor($elapsed)-max(0,$startDelaySeconds));
+                    $rejection=self::beforeUncheckedWalk($journey,$paths,$readyNow,$service);
+                    if ($rejection!==null) {
+                        $discarded[$journeyKey]=true;
+                        if ($trace) $trace->emit('candidate-rejected',['id'=>RouteTrace::candidateId($journey),'early'=>true]+$rejection);
+                        break;
+                    }
+                    $limit=match(true) {
+                        $lookups>=self::MAX_LOOKUPS=>'lookup-limit',
+                        self::MAX_SECONDS-$elapsed<self::ROUTER_TIMEOUT_SECONDS=>'search-time',
+                        self::MAX_ROUTING_SECONDS-$routingSeconds<self::ROUTER_TIMEOUT_SECONDS=>'walking-time',
+                        default=>null,
+                    };
+                    if ($limit!==null) {
+                        $limited=true; $trace?->emit('walk-skipped',$observed+['reason'=>$limit]); continue;
                     }
                     $lookups++;
                     $lookupStarted=(float)$clock();
@@ -140,7 +150,8 @@ final class StreetJourneys
         $trace?->emit('verify-start',['candidates'=>count($pool)]);
         $verified=[];$preferenceRejected=false;
         $readyNow=$now+max(0,(int)floor((float)$clock()-$started)-max(0,$startDelaySeconds));
-        foreach ($pool as $journey) {
+        foreach ($pool as $journeyKey=>$journey) {
+            if (isset($discarded[$journeyKey])) { continue; }
             $id=$trace ? RouteTrace::candidateId($journey) : '';
             $reject=$trace ? static fn(string $reason,array $details=[])=>$trace->emit('candidate-rejected',['id'=>$id,'reason'=>$reason]+$details) : null;
             $ready=self::finish($journey,$paths,$arriveBy===null ? $readyNow : max($readyNow,strtotime($journey['departure'])),$service,$reject);
@@ -201,6 +212,10 @@ final class StreetJourneys
                 $priority=['destination'=>0,'origin'=>1,'connection'=>2];
                 usort($ordered,static fn($a,$b)=>$priority[$a['endpoint']]<=>$priority[$b['endpoint']]);
                 $response['walkingIssue']=$ordered[0]; $response['message']=$ordered[0]['message'];
+            } elseif (!$limited && !$providerFailed) {
+                $response['message']=$arriveBy===null
+                    ? 'No verified journey fits the scheduled boarding and transfer times.'
+                    : 'No verified journey can reach the destination by the requested time.';
             } else {
                 $response['message']=$providerFailed
                     ? 'Walking directions are temporarily unavailable. Please try again shortly.'
@@ -238,6 +253,16 @@ final class StreetJourneys
                 || abs((float)$point[0])>90 || abs((float)$point[1])>180) { return false; }
         }
         return true;
+    }
+
+    /** Return a definite rejection found within the already verified prefix. */
+    private static function beforeUncheckedWalk(array $journey,array $paths,int $now,object $service): ?array
+    {
+        $rejection=null;
+        self::finish($journey,$paths,$now,$service,static function(string $reason,array $details=[]) use (&$rejection):void {
+            if ($reason!=='unverified-walk') { $rejection=['reason'=>$reason]+$details; }
+        });
+        return $rejection;
     }
 
     /** Re-clock walks and reject any missed boarding, including a missed transfer. */

@@ -43,12 +43,18 @@ try {
             const candidate = { id: 'bad', arrival, transfers: 0, walkMinutes: 0,
               segments: [{ mode: 'bus', route: 'Fixture', from, to, geometry, departure, arrival }] };
             event('candidate', { candidate });
-            event('candidate-rejected', { id: 'bad', reason: 'missed-boarding', ready: arrival, departure });
+            event('candidate-rejected', { id: 'bad', reason: 'missed-boarding', ready: '2026-12-08T12:00:50+08:00', departure });
           };
           window.releaseChosenJourney = () => {
             event('selection', { chosen: 'good', walkIds: ['one'], walkLookups: 3, verified: 1 });
             write({ result: { mode: 'timetable', journeys: [{ arrival, duration: 240,
               legs: [{ mode: 'walk', geometry, from, to, departure, arrival }] }] } });
+            controller.close();
+          };
+          window.releaseEmptyJourney = () => {
+            event('walk-skipped', { id: 'four', from, to, reason: 'lookup-limit' });
+            event('selection', { chosen: null, walkIds: [], walkLookups: 8, verified: 0 });
+            write({ result: { mode: 'timetable', journeys: [], message: 'A safe walking connection could not be checked in time. Try a nearby stop or try again.' } });
             controller.close();
           };
         } }), { headers: { 'Content-Type': 'application/x-ndjson' } }));
@@ -70,7 +76,13 @@ try {
 
     await page.evaluate(() => window.releaseWalkingAttempts());
     await page.getByText('Candidate rejected', { exact: true }).waitFor();
+    await page.getByText(/Needed 50 sec more/).waitFor();
     assert.equal(await page.locator('.event-title').filter({ hasText: /^Walking attempt [1-3]$/ }).count(), 3);
+    const overlay = page.locator('.leaflet-overlay-pane svg path');
+    await overlay.first().waitFor({ state: 'attached' });
+    assert.equal(await overlay.count(), 1, 'the default view shows only the step currently displayed');
+    const view = page.getByLabel('Map view');
+    await view.selectOption('walks');
     const lines = page.locator('.leaflet-overlay-pane svg path[stroke-dasharray="5 5"]');
     await lines.nth(1).waitFor({ state: 'attached' });
     const shapes = await lines.evaluateAll(paths => paths.map(path => path.getAttribute('d')));
@@ -78,14 +90,24 @@ try {
     assert.equal(new Set(shapes).size, 2, 'identical paths are spread apart');
     assert.equal(await page.locator('.leaflet-overlay-pane svg path[stroke-dasharray="4 4"]').count(), 2, 'failed lookup shows its two endpoints');
 
+    await view.selectOption('follow');
     await page.evaluate(() => window.releaseChosenJourney());
     await page.getByText('Chosen journey', { exact: true }).waitFor();
     await page.locator('.leaflet-traceChosen-pane svg path[stroke="#147447"]').waitFor({ state: 'attached' });
+    assert.equal(await overlay.count(), 0, 'the default result shows only the chosen journey');
     await page.getByRole('listitem').filter({ has: page.getByText('Candidate rejected', { exact: true }) }).getByRole('button', { name: 'Show on map' }).click();
     await page.locator('.leaflet-traceChosen-pane svg path[stroke="#147447"]').waitFor({ state: 'detached' });
     assert.equal(await page.locator('.leaflet-overlay-pane svg path').count(), 1, 'inspection isolates the rejected route');
-    await page.getByRole('button', { name: 'Show all', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to view', exact: true }).click();
     await page.locator('.leaflet-traceChosen-pane svg path[stroke="#147447"]').waitFor({ state: 'attached' });
+    await view.selectOption('all');
+    await overlay.nth(1).waitFor({ state: 'attached' });
+    await page.getByRole('button', { name: 'Search again', exact: true }).click();
+    await page.getByText('Walking attempt 1', { exact: true }).waitFor();
+    assert.equal(await page.locator('.point-pin').count(), 2, 'retry retains both selected endpoints');
+    await page.evaluate(() => window.releaseEmptyJourney());
+    await page.getByText('No journey found', { exact: true }).waitFor();
+    await page.getByText(/remaining candidates still had unchecked walks/).waitFor();
     await page.getByRole('button', { name: 'Clear', exact: true }).click();
     assert.equal(await page.locator('.trace-event, .point-pin').count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
