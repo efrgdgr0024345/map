@@ -200,3 +200,11 @@ body.map-only .leaflet-bottom.leaflet-right{bottom:0!important;max-width:100%}bo
  .local-time{gap:2px 6px;font-size:10px}
  .leave-clock-visible .leave-widget{top:119px;left:18px;right:auto}
 }
+.map-controls #map-transport[aria-pressed="true"]{background:#edf5e7;color:#345c27}
+.map-controls #map-transport[aria-pressed="true"] .transport-icon-slash{display:none}
+.transport-pins-hidden #map :is(.vehicle-marker,.stop-marker,.nearby-vehicle-marker,.nearby-label-marker,.nearby-alight-pin,.leaflet-nearbyStopLeaders-pane,.leaflet-journeyStopPins-pane,.nearby-boarding-label,.first-walk-stop-label,.station-place-marker-bus_stop,.station-stand-label,.station-platform-label,.guidance-stop-target,.guidance-stop-origin,.guidance-stop-context){display:none!important}
+.journey-weather{position:absolute;z-index:930;left:50%;bottom:max(122px,calc(env(safe-area-inset-bottom) + 109px));transform:translateX(-50%);display:flex;align-items:flex-start;gap:13px;max-width:calc(100% - 36px);width:max-content;padding:12px 12px 12px 15px;background:#fffdf6;color:#392d19;border:1px solid #e6d2a2;border-left:4px solid #9a6508;border-radius:12px;box-shadow:0 4px 20px #14201d24;font-size:13px}
+.journey-weather[hidden]{display:none}
+.journey-weather ul{margin:5px 0 0;padding-left:15px;line-height:1.4}
+.journey-weather button{display:grid;place-items:center;flex:none;width:30px;height:30px;border:0;border-radius:50%;background:#f4ead3;color:inherit;font-size:19px;cursor:pointer}
+.journey-weather button:focus-visible{outline:2px solid #9a6508;outline-offset:2px}

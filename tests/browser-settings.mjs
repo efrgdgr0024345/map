@@ -58,7 +58,8 @@ try {
       const data = {
         status: { mode: 'timetable', routeRevision: 'settings-fixture' },
         routes: { revision: 'settings-fixture', lines: [] },
-        vehicles: { vehicles: [], stops: [], lines: [], generatedAt: new Date().toISOString() },
+        vehicles: { vehicles: [{ ...leg, id: 'fixture-vehicle', lat: -31.95, lon: 115.8589 }], stops: [from], lines: [], generatedAt: new Date().toISOString() },
+        weather: { temperature: 37, weatherCode: 95, uvIndex: 8.2, windGusts: 65 },
         pois: { schemaVersion: 1, places: [] },
         toilets: { toilets: action === 'toilets' ? (onlyUnknownToilets ? toilets.slice(1) : toilets).filter(withinBounds) : [], updatedAt: new Date().toISOString(), stale: false },
         phones: { phones: action === 'phones' && withinBounds(phone) ? [phone] : [], updatedAt: new Date().toISOString(), source: 'Telstra' },
@@ -80,7 +81,7 @@ try {
     assert.ok(await page.locator('#map-phones').isHidden());
     assert.ok(await page.locator('#map-showers').isHidden());
     await open.click();
-    assert.equal(await dialog.locator('[data-settings-icon] svg').count(), 4);
+    assert.equal(await dialog.locator('[data-settings-icon] svg').count(), 5);
     const panelBounds = await dialog.boundingBox();
     const mapOnlyBounds = await dialog.getByRole('button', { name: 'Map only — hide controls' }).boundingBox();
     assert.ok(mapOnlyBounds.x >= panelBounds.x && mapOnlyBounds.x + mapOnlyBounds.width <= panelBounds.x + panelBounds.width);
@@ -137,19 +138,44 @@ try {
     assert.equal(await page.locator('#map-pois').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'false');
     assert.ok(await page.locator('#map-pois').isHidden());
+    const transport = page.getByRole('button', { name: 'Transport icons', exact: true });
+    const vehicle = page.locator('.vehicle-marker').first();
+    const stopPin = page.locator('.stop-marker').first();
+    await vehicle.waitFor({ state: 'visible' });
+    await stopPin.waitFor({ state: 'visible' });
+    await transport.click();
+    assert.equal(await transport.getAttribute('aria-pressed'), 'false');
+    assert.ok(await vehicle.isHidden() && await stopPin.isHidden());
+    const cookie = (await context.cookies()).find(cookie => cookie.name === 'nextstop-map-preferences');
+    const preferences = JSON.parse(decodeURIComponent(cookie.value));
+    assert.equal(preferences.settings.toilets, true);
+    assert.equal(preferences.layers.toilets, false);
+    assert.deepEqual(Object.keys(preferences).sort(), ['layers', 'mapOnly', 'searchModes', 'settings']);
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 1);
+    await vehicle.waitFor({ state: 'attached' });
+    assert.equal(await transport.getAttribute('aria-pressed'), 'false');
+    assert.ok(await vehicle.isHidden() && await stopPin.isHidden());
+    assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('.toilet-marker').count(), 0);
+    await transport.click();
+    await vehicle.waitFor({ state: 'visible' });
+    await stopPin.waitFor({ state: 'visible' });
     await open.click();
     assert.equal(await setting('places').isChecked(), false);
     assert.equal(await setting('openToiletsOnly').isChecked(), true);
-    assert.equal(await page.locator('#map-toilets').getAttribute('aria-pressed'), 'true');
     await dialog.getByRole('button', { name: 'Close settings' }).click();
+    await page.locator('#map-toilets').click();
+    await page.waitForFunction(() => document.querySelectorAll('.toilet-marker').length === 1);
     await page.evaluate(({ from, to }) => {
       window.__settingsTest.setPlace('origin', from);
       window.__settingsTest.setPlace('destination', to);
     }, { from, to });
     const service = page.locator('#next-service');
     await service.getByText(/Later on this route/).waitFor({ state: 'attached' });
+    const forecast = page.locator('#journey-weather');
+    await forecast.waitFor({ state: 'visible' });
+    assert.match(await forecast.innerText(), /Thunderstorms nearby[\s\S]*37°C[\s\S]*65 km\/h[\s\S]*UV 8\.2 · Very high/);
+    await forecast.waitFor({ state: 'hidden', timeout: 8000 });
     if (width < 760) {
       assert.match(await page.locator('#launcher-detail').textContent(), /Temporary boarding stop/);
       await page.locator('#open-panel').click();
@@ -202,7 +228,7 @@ try {
     assert.equal(await page.evaluate(() => Nextstop.getMap().getCenter().toString()), beforeEmpty);
     await empty.waitFor({ state: 'hidden', timeout: 5500 });
     assert.deepEqual(errors, []);
-    console.log(`PASS: ${width}px settings, journey aids, shortcut focus and temporary no-match feedback`);
+    console.log(`PASS: ${width}px preference cookie, transport filter, trip weather and layer feedback`);
     await context.close();
   }
 } finally {

@@ -262,6 +262,7 @@ final class Transit
     }
 
     private const NEARBY_STOP_LIMIT = 6;
+    private const CLOSE_BOARDING_RADIUS = 500;
     private const NEARBY_WINDOW = 1800;
     private const NEARBY_LATER_WINDOW = 86400;
     private const NEARBY_TYPES = '(r.type IN (0,1,2,3,4) OR r.type BETWEEN 100 AND 199 OR r.type BETWEEN 700 AND 799 OR r.type BETWEEN 1000 AND 1099)';
@@ -712,7 +713,8 @@ final class Transit
         $toMarks=implode(',',array_fill(0,count($destinations),'?'));
         $earliest=$deadline===null ? $now : max($now,$deadline-10800);
         $end=$deadline ?? $now+10800;
-        $best=null; $bestScore=PHP_INT_MAX;
+        $best=null; $bestScore=PHP_INT_MAX; $bestAccess=PHP_INT_MAX;
+        $localOrigins=array_filter($origins,static fn($stop)=>Geo::distance($from,$stop)<=self::CLOSE_BOARDING_RADIUS);
         foreach ($this->serviceDays($earliest,$end-$earliest) as $day) {
             $marks=implode(',',array_fill(0,count($day['ids']),'?'));
             $q=$this->db->prepare("SELECT t.id trip_id,t.route_id,t.headsign,t.shape_id,r.name route_name,r.type,
@@ -729,8 +731,9 @@ final class Transit
                 $arrive=$alight+$finish['walk'];
                 if ($leave<$earliest || $alight<$board || ($deadline!==null && $arrive>$deadline)) { continue; }
                 $score=$deadline===null ? $arrive : -$leave;
-                if ($score>=$bestScore) { continue; }
-                $bestScore=$score;
+                $access=isset($localOrigins[$ride['from_id']]) ? $start['walk'] : PHP_INT_MAX;
+                if ($score>$bestScore || ($score===$bestScore && $access>=$bestAccess)) { continue; }
+                $bestScore=$score; $bestAccess=$access;
                 $best=[$ride,$day['date'],$start,$finish,$board,$alight,$deadline===null ? $now : $leave,$arrive];
             }
         }
@@ -916,8 +919,12 @@ final class Transit
             $nodes[$index]=$node; $labels[$stopId][$key]=$index;
             return true;
         };
+        $localOrigins=[];
         foreach ($starts as $stop) {
-            $label($stop['id'],['time'=>$now+$stop['walk'],'prev'=>null,'leg'=>Demo::walk($from,$stop,$now,$now+$stop['walk']),'initial'=>true,'boardingBuffer'=>$stop['walk']>0 ? 120 : 0,'boardings'=>0]);
+            $local=Geo::distance($from,$stop)<=self::CLOSE_BOARDING_RADIUS;
+            if ($local) { $localOrigins[$stop['id']]=count($nodes); }
+            $label($stop['id'],['time'=>$now+$stop['walk'],'prev'=>null,'leg'=>Demo::walk($from,$stop,$now,$now+$stop['walk']),'initial'=>true,
+                'boardingBuffer'=>$stop['walk']>0 ? 120 : 0,'boardings'=>0,'access'=>$local ? $stop['walk'] : PHP_INT_MAX]);
         }
         $dest=[];
         foreach ($ends as $stop) { $dest[$stop['id']]=$stop['walk']; }
@@ -926,6 +933,14 @@ final class Transit
             if ($c['departure']>$bestArrival) { break; }
             $prev=$onboard[$c['key']] ?? null;
             $boarding=false;
+            $walkIn=$localOrigins[$c['from_id']] ?? null;
+            // A short walk can catch this same trip at a later stop. Keep the
+            // shorter boarding path for the onward ride and its connections.
+            if ($prev!==null && $walkIn!==null && (int)$c['pickup']===0 && $nodes[$prev]['boardings']===1
+                && $nodes[$walkIn]['access']<$nodes[$prev]['access']
+                && $this->boardingReady($nodes[$walkIn],$c['from_id'])<=$c['departure']) {
+                $prev=$walkIn; $boarding=true;
+            }
             if ($prev===null && (int)$c['pickup']===0 && isset($labels[$c['from_id']])) {
                 foreach ($labels[$c['from_id']] as $candidate) {
                     $ready=$this->boardingReady($nodes[$candidate],$c['from_id'],$c);
@@ -936,7 +951,7 @@ final class Transit
             if ($prev===null) { continue; }
             $a=$this->stop($c['from_id']); $b=$this->stop($c['to_id']);
             $idx=count($nodes);
-            $nodes[]=['time'=>$c['arrival'],'prev'=>$prev,'initial'=>false,'boardings'=>$nodes[$prev]['boardings']+($boarding?1:0),
+            $nodes[]=['time'=>$c['arrival'],'prev'=>$prev,'initial'=>false,'boardings'=>$nodes[$prev]['boardings']+($boarding?1:0),'access'=>$nodes[$prev]['access'] ?? PHP_INT_MAX,
                 'lastRide'=>['arrival'=>$c['arrival'],'stopId'=>$b['id'],'tripId'=>$c['trip_id'],'routeId'=>$c['route_id']],
                 'leg'=>array_merge(['mode'=>self::mode((int)$c['type']),'routeId'=>$c['route_id'],'routeName'=>$c['route_name'],'tripId'=>$c['trip_id'],'serviceDate'=>substr($c['key'],0,8),'headsign'=>$c['headsign'],'shapeId'=>$c['shape_id'],'from'=>$a,'to'=>$b,'departure'=>date(DATE_ATOM,$c['departure']),'arrival'=>date(DATE_ATOM,$c['arrival'])],$this->routeStyle($c['route_id'],$c['route_name'],(int)$c['type']))];
             if ($boarding && isset($nodes[$prev]['lastRide'])) {
@@ -967,7 +982,7 @@ final class Transit
                 if ($transfer['id']===$b['id']) { continue; }
                 $arr=$c['arrival']+$transfer['walk'];
                 $label($transfer['id'],['time'=>$arr,'prev'=>$idx,'leg'=>Demo::walk($b,$transfer,$c['arrival'],$arr),'initial'=>false,
-                    'boardings'=>$nodes[$idx]['boardings'],'lastRide'=>$nodes[$idx]['lastRide']]);
+                    'boardings'=>$nodes[$idx]['boardings'],'access'=>$nodes[$idx]['access'],'lastRide'=>$nodes[$idx]['lastRide']]);
             }
         }
         if ($bestIdx===null) {

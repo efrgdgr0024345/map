@@ -13,14 +13,14 @@ final class LocalConditions
         $step=$weather ? 0.02 : 0.003;
         $lat=round(round($point['lat']/$step)*$step,3);
         $lon=round(round($point['lon']/$step)*$step,3);
-        $cache=APP_VAR.'/local-'.$kind.'-'.hash('sha256',"$lat,$lon").'.php';
+        $cache=APP_VAR.'/local-'.($weather ? 'weather-v2' : $kind).'-'.hash('sha256',"$lat,$lon").'.php';
         $ttl=$weather ? 600 : 86400;
         if (is_file($cache) && !is_link($cache) && filemtime($cache)>time()-$ttl && filesize($cache)<4096) {
             $saved=json_decode(explode("\n",(string)file_get_contents($cache),2)[1] ?? '',true);
             if (is_array($saved)) { return $saved; }
         }
         $url=$weather
-            ? 'https://api.open-meteo.com/v1/forecast?'.http_build_query(['latitude'=>$lat,'longitude'=>$lon,'current'=>'temperature_2m,weather_code','temperature_unit'=>'celsius','forecast_days'=>1,'timezone'=>'Australia/Perth'])
+            ? 'https://api.open-meteo.com/v1/forecast?'.http_build_query(['latitude'=>$lat,'longitude'=>$lon,'current'=>'temperature_2m,weather_code,wind_gusts_10m,uv_index','temperature_unit'=>'celsius','forecast_days'=>1,'timezone'=>'Australia/Perth'])
             : 'https://photon.komoot.io/reverse?'.http_build_query(['lat'=>$lat,'lon'=>$lon,'limit'=>5,'radius'=>1,'lang'=>'en']);
         if (!function_exists('curl_init')) { throw new RuntimeException('Local conditions are unavailable.'); }
         $curl=curl_init($url);
@@ -46,7 +46,11 @@ final class LocalConditions
             if (!is_numeric($current['temperature_2m'] ?? null) || !is_int($current['weather_code'] ?? null)) {
                 throw new RuntimeException('Current weather is unavailable.');
             }
-            return ['temperature'=>(float)$current['temperature_2m'],'weatherCode'=>$current['weather_code']];
+            $result=['temperature'=>(float)$current['temperature_2m'],'weatherCode'=>$current['weather_code']];
+            foreach (['uv_index'=>'uvIndex','wind_gusts_10m'=>'windGusts'] as $field=>$key) {
+                if (is_numeric($current[$field] ?? null)) { $result[$key]=(float)$current[$field]; }
+            }
+            return $result;
         }
         if (!is_array($data['features'] ?? null)) { throw new RuntimeException('Current suburb is unavailable.'); }
         $city=null;

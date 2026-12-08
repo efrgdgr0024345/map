@@ -78,6 +78,23 @@ try{
   $db->prepare('INSERT INTO stop_times VALUES (?,?,10,?,?,0,0),(?,?,20,?,?,0,0)')->execute([$id,$a,$dep,$dep,$id,$b,$arr,$arr]);
   $db->prepare('INSERT INTO connections VALUES (?,10,?,?,?,?,0,0)')->execute([$id,$a,$b,$dep,$arr]);
  };
+ $db->exec("INSERT INTO stops VALUES ('First','First stand',-32.15,115.724),('Next','Closer stand',-32.15,115.721),('Link','Transfer stand',-32.15,115.84),('Beyond','Onward destination',-32.15,115.95)");
+ $addRide('through','First','Link',600,2100);
+ $nextTime=$now-$base+900;
+ $db->prepare("INSERT INTO stop_times VALUES ('through','Next',15,?,?,0,0)")->execute([$nextTime,$nextTime]);
+ $db->prepare("UPDATE connections SET to_id='Next',arrival=? WHERE trip_id='through'")->execute([$nextTime]);
+ $db->prepare("INSERT INTO connections VALUES ('through',15,'Next','Link',?,?,0,0)")->execute([$nextTime,$now-$base+2100]);
+ $addRide('onward','Link','Beyond',2400,3300);
+ $local=['lat'=>-32.15,'lon'=>115.7209];$link=['lat'=>-32.15,'lon'=>115.84];$beyond=['lat'=>-32.15,'lon'=>115.95];
+ $board=static function(array $data): string {
+  foreach($data['journeys'][0]['legs'] as $leg) { if($leg['mode']!=='walk') return $leg['from']['id']; }
+  return '';
+ };
+ $planner=new Transit($path);
+ abCheck($board($planner->plan($local,$link,$now))==='Next','same direct bus and arrival favour the nearer boarding stop within 500 metres');
+ abCheck($board($planner->plan($local,$beyond,$now))==='Next','shorter boarding walk survives the same service and onward transfer');
+ $next=['id'=>'Next','lat'=>-32.15,'lon'=>115.721];
+ abCheck($board($planner->plan($local,$link,$now,[App\Geo::walkingKey($local,$next)=>1000]))==='First','a closer stop with a verified walk that misses the bus is skipped');
  for($i=0;$i<6;$i++){
   $stop='Close'.$i;
   $db->prepare('INSERT INTO stops VALUES (?,?,?,?)')->execute([$stop,$stop,-32.00,115.70+$i*.0001]);

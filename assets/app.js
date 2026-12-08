@@ -46,14 +46,53 @@
     svg.append(path);
     return svg;
   };
-  const settingsKey = 'nextstop-settings-v1';
+  const preferencesKey = 'nextstop-map-preferences';
   const settings = { places: true, phones: false, toilets: false, openToiletsOnly: false, showers: false,
-    nearby: true, autoTransfer: true, notices: true, backup: true, boardingTips: true };
-  try {
-    const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
-    for (const key of Object.keys(settings)) if (typeof saved?.[key] === 'boolean') settings[key] = saved[key];
-    if (typeof saved?.openToiletsOnly !== 'boolean' && typeof saved?.unknownToilets === 'boolean') settings.openToiletsOnly = !saved.unknownToilets;
-  } catch {}
+    transportPins: true, nearby: true, autoTransfer: true, notices: true, backup: true, boardingTips: true };
+  const layers = { places: true, phones: false, toilets: false, showers: false };
+  const searchModes = { bus: true, train: true, ferry: true, uber: true, walk: true };
+
+  function preferenceCookie() {
+    return document.cookie.split('; ').find(entry => entry.startsWith(`${preferencesKey}=`));
+  }
+
+  function readPreferences() {
+    try {
+      const cookie = preferenceCookie();
+      if (cookie) return JSON.parse(decodeURIComponent(cookie.slice(preferencesKey.length + 1))) || {};
+    } catch {}
+    try {
+      return JSON.parse(localStorage.getItem(preferencesKey)) || {
+        settings: JSON.parse(localStorage.getItem('nextstop-settings-v1')),
+        searchModes: JSON.parse(localStorage.getItem('nextstop-search-modes-v1'))
+      };
+    } catch { return {}; }
+  }
+
+  const preferences = readPreferences();
+  for (const key of Object.keys(settings)) if (typeof preferences.settings?.[key] === 'boolean') settings[key] = preferences.settings[key];
+  if (typeof preferences.settings?.openToiletsOnly !== 'boolean' && typeof preferences.settings?.unknownToilets === 'boolean') {
+    settings.openToiletsOnly = !preferences.settings.unknownToilets;
+  }
+  for (const key of Object.keys(layers)) layers[key] = settings[key] && preferences.layers?.[key] !== false;
+  for (const mode of Object.keys(searchModes)) if (typeof preferences.searchModes?.[mode] === 'boolean') searchModes[mode] = preferences.searchModes[mode];
+
+  function savePreferences() {
+    const value = JSON.stringify({ settings, layers, searchModes, mapOnly: state.mapOnly });
+    try {
+      const cookie = `${preferencesKey}=${encodeURIComponent(value)}`;
+      const path = new URL('./', location.href).pathname;
+      document.cookie = `${cookie}; Path=${path}; Max-Age=31536000; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
+      if (preferenceCookie() === cookie) return;
+    } catch {}
+    try { localStorage.setItem(preferencesKey, value); } catch {}
+  }
+
+  function rememberLayer(key, visible) {
+    if (layers[key] === visible) return;
+    layers[key] = visible;
+    savePreferences();
+  }
   const noticeAsset = document.currentScript?.dataset.stopNotices;
   const showerAsset = document.currentScript?.dataset.showers;
   let stopNotices = [], noticeRequest, backupCheck, showerRequest, showerLayers;
@@ -62,7 +101,7 @@
     mapOnly: false, mapOnlyDialogs: [], mapOnlyClosedDialogs: new WeakMap(), mapOnlyFocus: null,
     origin: { lat: -31.9505, lon: 115.8586, name: 'Perth Busport' },
     destination: null, field: 'destination', pickField: null,
-    journeys: [], selected: null, journeyMode: null, timeMode: 'now', searchModes: {bus:true,train:true,ferry:true,uber:true,walk:true}, wholeNetwork: false, status: null,
+    journeys: [], selected: null, journeyMode: null, timeMode: 'now', searchModes, wholeNetwork: false, status: null,
     vehicles: [], markers: new Map(), placeMarkers: {},
     requestNumber: 0, searchNumber: 0, vehicleController: null,
     nextTrip: null, planNumber: 0, searchTimer: null, searchController: null, needsJourneyFit: false,
@@ -162,6 +201,10 @@
     for (const input of $('settings').querySelectorAll('[data-setting]')) input.checked = settings[input.dataset.setting];
     $('settings').querySelector('[data-setting="openToiletsOnly"]').disabled = !settings.toilets;
     $('show-shower-locations').hidden = !settings.showers;
+    document.body.classList.toggle('transport-pins-hidden', !settings.transportPins);
+    const transport = $('map-transport');
+    transport.setAttribute('aria-pressed', String(settings.transportPins));
+    transport.title = settings.transportPins ? 'Hide transport icons' : 'Show transport icons';
     for (const button of document.querySelectorAll('[data-layer-setting]')) {
       const enabled = settings[button.dataset.layerSetting];
       if (!enabled && document.activeElement === button) $('open-settings').focus({ preventScroll: true });
@@ -171,13 +214,15 @@
 
   function setSetting(key, enabled) {
     settings[key] = enabled;
-    try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch {}
+    if (Object.hasOwn(layers, key)) layers[key] = enabled;
+    savePreferences();
     syncSettings();
     if (key === 'places') window.NextstopPois?.setEnabled(enabled);
     if (key === 'phones') setPhonesVisible(enabled);
     if (key === 'toilets') setToiletsVisible(enabled);
     if (key === 'openToiletsOnly') { renderToilets(); updateToiletControl(); }
     if (key === 'showers') setShowersVisible(enabled);
+    if (key === 'transportPins' && !enabled && document.querySelector('.leaflet-popup .service-popup')) map.closePopup();
     if (key === 'nearby') {
       if (enabled) fetchNearbyBus(true);
       else { clearNearbyBus(); drawNetworkLines(); }
@@ -200,6 +245,10 @@
     const dialog = $('settings');
     $('open-settings').addEventListener('click', () => dialog.showModal());
     $('close-settings').addEventListener('click', () => dialog.close());
+    $('show-shower-locations').addEventListener('toggle', event => {
+      if (event.target.open && settings.showers) loadShowers().catch(() => showShowerError());
+    });
+    $('map-transport').addEventListener('click', () => setSetting('transportPins', !settings.transportPins));
     $('map-showers').addEventListener('click', () => {
       const focus = focusLayerShortcut('showers', state.showersEnabled, showerLayers);
       setShowersVisible(Boolean(focus), focus);
@@ -211,10 +260,10 @@
       label.prepend($(label.dataset.settingsIcon).querySelector('svg').cloneNode(true));
     });
     syncSettings();
-    if (settings.phones) setPhonesVisible(true);
-    if (settings.toilets) setToiletsVisible(true);
+    if (layers.phones) setPhonesVisible(true);
+    if (layers.toilets) setToiletsVisible(true);
     if (settings.notices) loadStopNotices();
-    if (settings.showers) setShowersVisible(true);
+    setShowersVisible(layers.showers);
   }
 
   function showerPopup(site) {
@@ -271,6 +320,7 @@
 
   function setShowersVisible(visible, focus = null) {
     state.showersEnabled = visible;
+    rememberLayer('showers', visible);
     if (!visible) cancelLayerFocus('showers');
     const button = $('map-showers');
     const label = visible ? 'Hide shower services' : 'Show shower services';
@@ -281,8 +331,11 @@
   }
 
   function showShowerError(focus) {
-    if (!state.showersEnabled) return;
-    const retry = nearbyButton('Retry shower locations', updateShowers, 'shower-location-button');
+    if (!settings.showers) return;
+    const retry = nearbyButton('Retry shower locations', () => {
+      if (state.showersEnabled) updateShowers();
+      else loadShowers().catch(() => showShowerError());
+    }, 'shower-location-button');
     $('shower-location-list').replaceChildren(retry);
     if (focus) finishLayerFocus(focus, [], 'Shower locations couldn’t load.');
     else if (!$('settings').open) mapToast('Shower locations couldn’t load.', true, { label: 'Retry', run: updateShowers });
@@ -515,7 +568,7 @@
     dialog.close();
   }
 
-  function setMapOnly(enabled, source = $('map-view-toggle')) {
+  function setMapOnly(enabled, source = $('map-view-toggle'), persist = true) {
     if (state.mapOnly === Boolean(enabled)) return;
     state.mapOnly = Boolean(enabled);
     const button = $('map-view-toggle');
@@ -552,7 +605,7 @@
     }
     drawNearbyLabels();
     renderMapOnlyServices();
-    saveTripView();
+    if (persist) { saveTripView(); savePreferences(); }
   }
 
   function mapOnlyTop() {
@@ -948,6 +1001,11 @@
   };
   const localRequests = {};
   let localMoveTimer;
+  let journeyWeather, journeyWeatherTimer;
+
+  function localWeatherCell(point) {
+    return [point.lat, point.lon].map(value => (Math.round(value / .02) * .02).toFixed(3)).join(',');
+  }
 
   function refreshLocalConditions() {
     if (document.hidden) return;
@@ -956,7 +1014,8 @@
       ? gps : { lat: centre.lat, lon: centre.lng };
     const inRegion = point.lat >= -33.5 && point.lat <= -30.5 && point.lon >= 114.5 && point.lon <= 117.5;
     for (const [kind, step, ttl] of [['suburb', .003, 86400000], ['weather', .02, 600000]]) {
-      const at = inRegion ? [point.lat, point.lon].map(value => (Math.round(value / step) * step).toFixed(3)).join(',') : '';
+      const at = !inRegion ? '' : kind === 'weather' ? localWeatherCell(point)
+        : [point.lat, point.lon].map(value => (Math.round(value / step) * step).toFixed(3)).join(',');
       const previous = localRequests[kind];
       if (previous?.at === at && Date.now() < previous.refreshAt) continue;
       previous?.controller.abort();
@@ -969,6 +1028,7 @@
       if (!at) continue;
       api(kind, { at }, controller.signal).then(data => {
         if (localRequests[kind] !== request) return;
+        request.data = data;
         if (kind === 'suburb' && typeof data.suburb === 'string' && data.suburb) {
           $('current-suburb').textContent = data.suburb;
           $('current-suburb').title = `${data.suburb} · Photon / OpenStreetMap contributors`;
@@ -986,6 +1046,37 @@
         if (kind === 'weather') $('local-weather').hidden = true;
       });
     }
+  }
+
+  function hideJourneyWeather() {
+    clearTimeout(journeyWeatherTimer);
+    $('journey-weather').hidden = true;
+  }
+
+  async function checkJourneyWeather(journey) {
+    const point = journey?.legs?.[0]?.from || state.origin;
+    const now = Date.now();
+    if (!point || timeValue(journey.leaveAt || journey.departure) > now + 3600000) return;
+    if (journeyWeather?.journey === journey && now - journeyWeather.at < 600000) return;
+    const check = { journey, at: now }, cell = localWeatherCell(point);
+    journeyWeather = check;
+    hideJourneyWeather();
+    try {
+      const local = localRequests.weather;
+      const data = local?.at === cell && local.data && local.refreshAt > now ? local.data : await api('weather', { at: cell });
+      if (journeyWeather !== check || state.selected !== journey || document.hidden) return;
+      const warnings = [], code = data.weatherCode;
+      if ([95, 96, 99].includes(code)) warnings.push('Thunderstorms nearby');
+      else if ([65, 67, 82].includes(code)) warnings.push('Heavy rain nearby');
+      else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 81)) warnings.push('Rain or drizzle nearby');
+      if (data.temperature >= 35) warnings.push(`Hot conditions · ${Math.round(data.temperature)}°C`);
+      if (data.windGusts >= 60) warnings.push(`Strong gusts · ${Math.round(data.windGusts)} km/h`);
+      if (data.uvIndex >= 6) warnings.push(`UV ${data.uvIndex.toFixed(1)} · ${data.uvIndex >= 11 ? 'Extreme' : data.uvIndex >= 8 ? 'Very high' : 'High'} · use sun protection`);
+      if (!warnings.length) return;
+      $('journey-weather-details').replaceChildren(...warnings.map(warning => make('li', '', warning)));
+      $('journey-weather').hidden = false;
+      journeyWeatherTimer = setTimeout(hideJourneyWeather, 6500);
+    } catch { if (journeyWeather === check) journeyWeather = null; }
   }
 
   async function loadStatus() {
@@ -1386,7 +1477,7 @@
         L.polyline(data.geometry, { pane: 'nearbyBusRoutes', color: nearbyRoute(bus).routeColor, weight: 5, opacity: .95, interactive: false }).addTo(state.nearbyBusLayers);
         controls.append(nearbyButton('Show full route', () => fitNearbyView(true)), nearbyButton('Back to stop', () => fitNearbyView(false)));
       }
-      L.circleMarker([data.stop.lat, data.stop.lon], { radius: 7, color: '#fff', weight: 2, fillColor: nearbyRoute(bus).routeColor, fillOpacity: 1, className: 'nearby-boarding-dot', interactive: false })
+      L.circleMarker([data.stop.lat, data.stop.lon], { pane: 'journeyStopPins', radius: 7, color: '#fff', weight: 2, fillColor: nearbyRoute(bus).routeColor, fillOpacity: 1, className: 'nearby-boarding-dot', interactive: false })
         .bindTooltip(`Board here · ${data.stop.name}`, { permanent: false, direction: 'bottom', className: 'nearby-boarding-label' }).addTo(state.nearbyBusLayers);
       if (!state.onboard) controls.append(nearbyButton("I'm on this service", () => {
         state.onboard = { trip: bus.tripId, date: bus.serviceDate, routeName: bus.routeName, after: 0, alight: 0 };
@@ -1839,6 +1930,7 @@
 
   function setToiletsVisible(visible, focus = null) {
     state.toiletsEnabled = visible;
+    rememberLayer('toilets', visible);
     $('map-toilets').setAttribute('aria-pressed', String(state.toiletsEnabled));
     $('map-toilets').setAttribute('aria-label', state.toiletsEnabled ? 'Hide public toilets' : 'Show public toilets');
     if (visible) fetchToilets(focus);
@@ -1960,6 +2052,7 @@
 
   function setPhonesVisible(visible, focus = null) {
     state.phonesEnabled = visible;
+    rememberLayer('phones', visible);
     $('map-phones').setAttribute('aria-pressed', String(state.phonesEnabled));
     if (visible) fetchPhones(focus);
     else {
@@ -2881,6 +2974,7 @@
   }
 
   function selectJourney(journey) {
+    hideJourneyWeather();
     state.onboard = null; state.nearbyCamera = null;
     clearStationBrowse(false);
     if (state.guidance) exitStationGuidance(false);
@@ -2928,6 +3022,7 @@
     fetchVehicles();
     fetchApproach();
     maybeAutoGuidance();
+    if (!state.restoredTripId && !state.restoredTripView) checkJourneyWeather(journey);
   }
 
   function remainingGeometry(geometry, point) {
@@ -2948,6 +3043,7 @@
   function focusFirstWalk() {
     const journey = state.selected, ride = transitLegs()[0];
     if (!journey || !ride || !ride.from || Date.now() >= timeValue(ride.departure)) return;
+    checkJourneyWeather(journey);
     if (state.guidance) exitStationGuidance(false);
     clearStationBrowse(false);
     state.firstWalkFocus = true;
@@ -2963,7 +3059,7 @@
       L.polyline(leg.geometry, { color: '#fff', weight: 9, interactive: false }).addTo(state.firstWalkLayers);
       L.polyline(leg.geometry, { color: '#456b2c', weight: 5, dashArray: '4 8', lineCap: 'round', interactive: false }).addTo(state.firstWalkLayers);
     });
-    const stop = L.circleMarker([ride.from.lat, ride.from.lon], { radius: 9, color: '#14201d', weight: 3, fillColor: '#c2f65b', fillOpacity: 1 }).addTo(state.firstWalkLayers);
+    const stop = L.circleMarker([ride.from.lat, ride.from.lon], { pane: 'journeyStopPins', radius: 9, color: '#14201d', weight: 3, fillColor: '#c2f65b', fillOpacity: 1 }).addTo(state.firstWalkLayers);
     stop.bindTooltip(make('span', '', `Board here · ${ride.from.name}`), { permanent: true, direction: 'top', className: 'first-walk-stop-label' });
     if (map.hasLayer(journeyLayers)) map.removeLayer(journeyLayers);
     startLocationWatch();
@@ -3200,6 +3296,7 @@
   }
 
   function clearJourney(showMessage = true) {
+    hideJourneyWeather();
     clearWalkingAccess();
     if (showMessage) { try { localStorage.removeItem('nextstop-active-trip-v1'); } catch {} state.restoredTripView = null; $('forget-saved-trip').hidden = true; }
     cancelPendingPlan();
@@ -3413,6 +3510,7 @@
     map = L.map('map', { zoomControl: false, center: [state.origin.lat, state.origin.lon], zoom: STREET_ZOOM, minZoom: 8, maxZoom: 19, zoomAnimation: !reducedMotion, preferCanvas: true });
     map.createPane('nearbyAlternatives').style.zIndex = 435;
     map.createPane('nearbyStopLeaders').style.zIndex = 580;
+    map.createPane('journeyStopPins').style.zIndex = 584;
     for (const [layer, order] of Object.entries(pinPaneOrder)) map.createPane(`${layer}Pins`).style.zIndex = order;
     if (isMobile()) {
       map.setView([state.origin.lat, state.origin.lon], STREET_ZOOM, { animate: false });
@@ -3539,11 +3637,10 @@
     });
 
     $('journey-form').addEventListener('submit', event => { event.preventDefault(); plan(); });
-    try { const saved=JSON.parse(localStorage.getItem('nextstop-search-modes-v1')||'null');if(saved)for(const mode of Object.keys(state.searchModes))if(typeof saved[mode]==='boolean')state.searchModes[mode]=saved[mode]; } catch {}
     syncSearchModes();
     document.querySelectorAll('[data-search-mode]').forEach(b=>b.addEventListener('click',()=>{
       const mode=b.dataset.searchMode;state.searchModes[mode]=!state.searchModes[mode];syncSearchModes();
-      try{localStorage.setItem('nextstop-search-modes-v1',JSON.stringify(state.searchModes));}catch{}
+      savePreferences();
       if(mode==='uber'){renderLastMileUber();return;}
       clearJourney(false);saveTripSearch();message('Updating routes for your travel options…');maybeAutoPlan();
     }));
@@ -3635,6 +3732,7 @@
       else setFollow(true);
     });
     $('leave-widget').addEventListener('click', focusFirstWalk);
+    $('dismiss-journey-weather').addEventListener('click', hideJourneyWeather);
     $('map-zoom-in').addEventListener('click', () => { pauseMapFollowing(); map.zoomIn(); });
     $('map-zoom-out').addEventListener('click', () => { pauseMapFollowing(); map.zoomOut(); });
     document.addEventListener('visibilitychange', () => {
@@ -3648,6 +3746,7 @@
       }
     });
     bindMapOnlyControls();
+    if (preferences.mapOnly === true) setMapOnly(true, $('map-view-toggle'), false);
     updateClock();
     refreshLocalConditions();
     setPanel(false);
@@ -3691,7 +3790,8 @@
     requestPlan: (params, signal, onProgress) => api('plan', params, signal, phase => {
       if (progressText[phase]) onProgress(progressText[phase]);
     }),
-    settingEnabled: key => settings[key],
+    layerEnabled: key => layers[key],
+    rememberLayer,
     styleRoute,
     searchPreferences,
     choosePlace: place => {

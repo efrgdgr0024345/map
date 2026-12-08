@@ -82,6 +82,7 @@ namespace {
         gcCheck(file_get_contents($legacy)!==false,'cache invalidation leaves old private state untouched');
         gcCheck(LocalConditions::parse('suburb',['features'=>[gcFeature(['district'=>'Northbridge','city'=>'Perth'])]])===['suburb'=>'Northbridge'],'reverse location prefers the Perth district over the metropolitan city');
         gcCheck(LocalConditions::parse('weather',['current'=>['temperature_2m'=>28.7,'weather_code'=>2]])===['temperature'=>28.7,'weatherCode'=>2],'weather preserves Celsius and the WMO condition code');
+        gcCheck(LocalConditions::parse('weather',['current'=>['temperature_2m'=>38,'weather_code'=>95,'uv_index'=>8.2,'wind_gusts_10m'=>65]])===['temperature'=>38.0,'weatherCode'=>95,'uvIndex'=>8.2,'windGusts'=>65.0],'weather retains the UV and wind values used by the trip notice');
         gcReject(static fn()=>LocalConditions::parse('weather',['current'=>['weather_code'=>2]]),'an incomplete weather reading is rejected');
         echo PHP_EOL.$checks.' geocoder/access checks passed. Synthetic provider data and reviewed local catalog only; no network requests.'.PHP_EOL;
     } finally {

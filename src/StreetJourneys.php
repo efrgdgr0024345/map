@@ -129,8 +129,8 @@ final class StreetJourneys
         }
         $verified=array_values($verified);
         usort($verified,$arriveBy!==null
-            ? static fn($a,$b)=>strtotime($b['leaveAt'] ?? $b['departure'])<=>strtotime($a['leaveAt'] ?? $a['departure'])
-            : static fn($a,$b)=>strtotime($a['arrival'])<=>strtotime($b['arrival']));
+            ? static fn($a,$b)=>(strtotime($b['leaveAt'] ?? $b['departure'])<=>strtotime($a['leaveAt'] ?? $a['departure'])) ?: ($a['walkToBoardSeconds']<=>$b['walkToBoardSeconds'])
+            : static fn($a,$b)=>(strtotime($a['arrival'])<=>strtotime($b['arrival'])) ?: ($a['walkToBoardSeconds']<=>$b['walkToBoardSeconds']));
         if (count($verified)>2) {
             $best=$verified[0];
             foreach (array_slice($verified,1) as $option) {
