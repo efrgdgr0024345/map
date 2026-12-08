@@ -209,7 +209,7 @@ body.map-only .leaflet-bottom.leaflet-right{bottom:0!important;max-width:100%}bo
 .journey-weather button{display:grid;place-items:center;flex:none;width:30px;height:30px;border:0;border-radius:50%;background:#f4ead3;color:inherit;font-size:19px;cursor:pointer}
 .journey-weather button:focus-visible{outline:2px solid #9a6508;outline-offset:2px}
 .departure-picker-status{margin:8px 0 12px;color:#4c5f48;font-size:13px;line-height:1.4}
-.departure-picker-list{display:grid;gap:7px}
+.departure-picker-list{display:grid;gap:7px;padding-bottom:max(64px,calc(env(safe-area-inset-bottom) + 55px))}
 .departure-picker-option{display:grid;grid-template-columns:minmax(100px,auto) 1fr;align-items:center;gap:3px 12px;min-height:48px;width:100%;padding:9px 11px;text-align:left;border:1px solid #dbe5d3;border-radius:10px;background:#f7faf4;color:#223c27;cursor:pointer}
 .departure-picker-option:hover:not(:disabled){background:#eaf3e3;border-color:#a7bf99}
 .departure-picker-option:disabled{opacity:.65;cursor:default}
