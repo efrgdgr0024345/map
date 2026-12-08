@@ -36,6 +36,8 @@ for(const width of [320,390,430,1366]) {
   } else if(action==='status')data={mode:'timetable',routeRevision:'nearby-fixture'};
   else if(action==='vehicles')data={vehicles:[],stops:[],lines:[],generatedAt:iso(0)};
   else if(action==='routes')data={revision:'nearby-fixture',lines:[]};
+  else if(action==='weather')data={temperature:28.7,weatherCode:2};
+  else if(action==='suburb')data={suburb:url.searchParams.get('at')?.endsWith('115.851')?'Northbridge':'Perth'};
   else if(action==='timetable')data={trip:{routeName:'915',headsign:'Fixture destination'},stops:[],generatedAt:iso(0)};
   await route.fulfill({json:data});
  });
@@ -47,14 +49,23 @@ for(const width of [320,390,430,1366]) {
  const gps=async(lat=-31.95,lon=115.85,accuracy=5)=>page.evaluate(({lat,lon,accuracy})=>{const t=window.__nearbyTest;t.state.locationConsent=true;t.updateUserLocation({timestamp:Date.now(),coords:{latitude:lat,longitude:lon,accuracy}});},{lat,lon,accuracy});
  check(await page.locator('#nearby-bus').isHidden(),`${width}px preview waits for consented precise GPS`);
  await gps();await page.locator('#nearby-bus').waitFor({state:'visible'});
+ await page.getByText('Northbridge',{exact:true}).waitFor();
+ await page.locator('#local-weather').waitFor({state:'visible'});
+ check((await page.locator('#local-weather').innerText()).includes('29°C')&&(await page.locator('#local-weather').innerText()).includes('Partly cloudy'),`${width}px top-right weather and GPS suburb are visible`);
  check((await page.locator('#nearby-bus').innerText()).includes('Fixture east'),`${width}px GPS automatically shows the nearest stop and next bus destination`);
  check(await page.evaluate(()=>__nearbyTest.state.nearbyBusLayers.getLayers().filter(l=>l.getLatLngs).every(l=>l.getLatLngs().length===4)),`${width}px exact trip shape retains bends and destination`);
  const box=await page.locator('#nearby-bus').boundingBox();check(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=900,`${width}px card fits the viewport`);
- await page.getByRole('button',{name:'Show full route',exact:true}).click();
- await page.waitForFunction(()=>Nextstop.getMap().getBounds().contains([-31.949,115.853]));
- check(true,`${width}px full-route control reveals the destination`);
+ await page.waitForFunction(()=>__nearbyTest.state.nearbyCamera==='full'&&__nearbyTest.state.nearbyBusData.geometry.every(point=>Nextstop.getMap().getBounds().contains(point)));
+ check(true,`${width}px nearby view automatically fits the full service route`);
  await page.waitForFunction(()=>document.querySelectorAll('.nearby-map-option').length>0);
  check(await page.locator('.nearby-map-minutes').first().innerText()==='5 min',`${width}px map labels show a minute counter beside the route destination`);
+ check(await page.evaluate(()=>{
+  const t=__nearbyTest.state;
+  const leaders=t.nearbyLabelLayers.getLayers().filter(layer=>layer.options.className==='nearby-countdown-leader');
+  const colors=new Set(leaders.map(leader=>leader.options.color));
+  const primary=t.nearbyBusLayers.getLayers().some(layer=>layer.options.color===leaders[0]?.options.color);
+  return leaders.length===2&&colors.size===2&&primary&&leaders.every(leader=>t.nearbyBusData.nearbyStops.some(stop=>leader.getLatLngs()[0].equals([stop.lat,stop.lon])));
+ }),`${width}px distinct route colours and leader lines connect both countdowns to their real stops`);
  check(await page.evaluate(()=>__nearbyTest.state.nearbyAreaLayers.getLayers().some(l=>l.getRadius?.()===500)),`${width}px search area has a real 500 metre radius`);
  check(await page.locator('#mascot-peek').isHidden(),`${width}px mascot never covers nearby options`);
  check(!await page.locator('.nearby-more').evaluate(d=>d.open),`${width}px the service list is collapsed so the map remains primary`);

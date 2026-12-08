@@ -28,7 +28,7 @@ try{for(const width of [320,390,1366]){
   await r.fulfill({json:data});
  });
  await page.route('**/assets/app.js*',async r=>{const response=await r.fetch(),s=await response.text();await r.fulfill({response,body:s.replace('  init();','  window.__restoreTest={state,setPlace,setMapOnly,updateUserLocation,clearJourney};\n  init();')});});
- await page.goto('http://127.0.0.1:8080/');await page.waitForFunction(()=>window.__restoreTest&&Nextstop.getMap());
+ await page.goto(process.env.BASE_URL||'http://127.0.0.1:8080/');await page.waitForFunction(()=>window.__restoreTest&&Nextstop.getMap());
  await page.evaluate(from=>{__restoreTest.state.locationConsent=true;__restoreTest.updateUserLocation({coords:{latitude:from.lat,longitude:from.lon,accuracy:5},timestamp:Date.now()});__restoreTest.setMapOnly(true)},from);
  await page.waitForFunction(()=>document.querySelectorAll('.map-only-service').length===8);
  check(await page.locator('.map-only-service').count()===8,`${width}px every found direction is available, beyond four cards`);
@@ -36,7 +36,7 @@ try{for(const width of [320,390,1366]){
  check(await page.evaluate(()=>__restoreTest.state.nearbyOverviewLayers.getLayers().every(l=>Nextstop.getMap().hasLayer(l)&&l.getLatLngs().length>=2)),`${width}px all eight exact route shapes are drawn`);
  const box=await page.locator('#map-only-services').boundingBox();check(box.height<=180&&box.x>=0&&box.x+box.width<=width,`${width}px route list leaves space for the map`);
  await page.evaluate(()=>__restoreTest.setMapOnly(false));
- check(await page.evaluate(()=>__restoreTest.state.nearbyOverviewLayers.getLayers().length===0),`${width}px leaving map-only removes the overview layer`);
+ check(await page.evaluate(()=>__restoreTest.state.nearbyOverviewLayers.getLayers().length===7),`${width}px normal map shows seven route alternatives along with the highlighted trip`);
  await page.evaluate(({from,to})=>{__restoreTest.setPlace('origin',from);__restoreTest.setPlace('destination',to)},{from,to});
  await page.waitForFunction(()=>__restoreTest.state.selected);
  check(await page.evaluate(()=>JSON.parse(localStorage.getItem('nextstop-active-trip-v1')).destination.name)==='Saved destination',`${width}px searched destination is saved on this device`);

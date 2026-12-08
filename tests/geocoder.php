@@ -12,9 +12,10 @@ namespace {
     $isolated=sys_get_temp_dir().'/nextstop-geocoder-test-'.bin2hex(random_bytes(6));
     mkdir($isolated,0700,true);
     define('APP_ROOT',$project); define('APP_VAR',$isolated);
-    require $project.'/src/PlaceAccess.php'; require $project.'/src/Geocoder.php';
+    require $project.'/src/PlaceAccess.php'; require $project.'/src/Geocoder.php'; require $project.'/src/LocalConditions.php';
     use App\Geocoder;
     use App\PlaceAccess;
+    use App\LocalConditions;
     use App\GeocodeFixture;
     $checks=0;
     function gcCheck(bool $ok,string $label): void { global $checks; if (!$ok) { throw new \RuntimeException('FAIL: '.$label); } $checks++;echo 'PASS: '.$label.PHP_EOL; }
@@ -79,6 +80,9 @@ namespace {
         gcCheck(GeocodeFixture::$calls===1 && $again===$cached,'repeated address search reuses the corrected cached result');
         gcCheck(str_starts_with(GeocodeFixture::$url,'https://photon.komoot.io/api/?') && str_contains(GeocodeFixture::$url,'q=Fixture+Fremantle+Oval'),'the provider remains the fixed encoded Photon search endpoint');
         gcCheck(file_get_contents($legacy)!==false,'cache invalidation leaves old private state untouched');
+        gcCheck(LocalConditions::parse('suburb',['features'=>[gcFeature(['district'=>'Northbridge','city'=>'Perth'])]])===['suburb'=>'Northbridge'],'reverse location prefers the Perth district over the metropolitan city');
+        gcCheck(LocalConditions::parse('weather',['current'=>['temperature_2m'=>28.7,'weather_code'=>2]])===['temperature'=>28.7,'weatherCode'=>2],'weather preserves Celsius and the WMO condition code');
+        gcReject(static fn()=>LocalConditions::parse('weather',['current'=>['weather_code'=>2]]),'an incomplete weather reading is rejected');
         echo PHP_EOL.$checks.' geocoder/access checks passed. Synthetic provider data and reviewed local catalog only; no network requests.'.PHP_EOL;
     } finally {
         foreach (glob($isolated.'/*') as $file) { unlink($file); }

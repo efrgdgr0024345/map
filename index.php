@@ -35,7 +35,7 @@ function assetUrl(string $path): string
   <header class="topbar">
     <a class="brand" href="./" aria-label="Nextstop home"><img class="brand-cat" src="<?= assetUrl(is_file(__DIR__ . '/assets/mascot-head.webp') ? 'assets/mascot-head.webp' : 'assets/black-cat.svg') ?>" alt="" width="46" height="46"><span>nextstop<span class="brand-dot">.</span></span></a>
     <button type="button" id="open-day-planner" class="day-planner-launch" aria-haspopup="dialog">Day planner</button>
-    <div class="topbar-right"><span class="city-label"><span class="city-dot"></span>PERTH, WA</span><span class="clock" id="perth-clock">--:--</span></div>
+    <div class="topbar-right"><span class="city-label" id="current-suburb">Perth, WA</span><div class="local-time"><span class="clock" id="perth-clock">--:--</span><a id="local-weather" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" hidden><span id="local-temperature"></span><span id="local-weather-condition"></span></a></div></div>
   </header>
 
   <button type="button" id="open-panel" class="panel-launcher" aria-controls="journey-panel" aria-expanded="false"><span class="launcher-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></span><span class="launcher-copy"><strong id="launcher-title">Where are you heading?</strong><span id="launcher-detail">Search, choose a stop, or plan a journey</span></span><svg class="launcher-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>

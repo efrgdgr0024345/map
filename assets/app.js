@@ -17,6 +17,7 @@
   };
   const searchProgressState = { plan: '', nearby: '', layer: '' };
   const pinPaneOrder = { phones: 601, places: 602, toilets: 603, showers: 604 };
+  const nearbyPalette = ['#1260A2','#A43E24','#6A3D9A','#007A72','#A72B64','#815320','#34439D','#4F691F','#B54C0D','#2B6980','#763E5E','#4F6379'];
   // Temporary last-mile test threshold; increase this value for production tuning.
   const LAST_MILE_UBER_THRESHOLD_SECONDS = 180;
   const LAST_MILE_UBER_FARE = { baseAud: 5, perKmAud: 2.2, minimumAud: 8, roadFactor: 1.25 };
@@ -85,7 +86,7 @@
     stationBrowseController: null, stationBrowseRequest: 0, stationBrowseLayers: null,
     stationBrowseCache: new Map(), stationBrowseTimer: null, stationBrowseReady: false,
     onboard: null, nearbyFocused: false, nearbyVerifyWalk: false, nearbyCamera: null, nearbyFitPending: false, nearbyDetailsOpen: false,
-    nearbyLabelLayers: null, nearbyAreaLayers: null, nearbyCountdownNodes: [], nearbyCameraTimer: null,
+    nearbyLabelLayers: null, nearbyAreaLayers: null, nearbyCountdownNodes: [], nearbyCameraTimer: null, nearbyColors: new Map(),
     nearbyShortlist: null, nearbyBusData: null, nearbyBusLayers: null, nearbyBusMarker: null, nearbyBusController: null, nearbyBusRequest: 0, nearbyBusFetched: 0, nearbyBusPoint: null, nearbyBusStop: '', nearbyServiceKey: '', nearbyGpsRefresh: false,
     originUserChosen: false, awaitingGpsOrigin: false, fullJourneyOverview: false, externalPick: null, pickPlaceName: null
   };
@@ -459,6 +460,20 @@
     return element;
   }
 
+  function nearbyRoute(service) {
+    const key = `${service.mode}/${service.routeId || service.routeName}`;
+    if (!state.nearbyColors.has(key)) {
+      const used = new Set(state.nearbyColors.values());
+      let color = [routeColor(service), ...nearbyPalette].find(value => !used.has(value));
+      for (let i = 1; !color; i++) {
+        const candidate = `#${((i * 0x517cc1) % 0xffffff).toString(16).padStart(6, '0').toUpperCase()}`;
+        if (!used.has(candidate)) color = candidate;
+      }
+      state.nearbyColors.set(key, color);
+    }
+    return { ...service, routeColor: state.nearbyColors.get(key) };
+  }
+
   function updateLauncher() {
     if (state.selected) {
       const next = nextLeg();
@@ -608,14 +623,22 @@
     if (!map) return;
     if (!state.nearbyOverviewLayers) state.nearbyOverviewLayers = L.layerGroup().addTo(map);
     const data = state.nearbyBusData;
-    const services = state.mapOnly && !state.selected && !state.onboard ? data?.services || [] : [];
-    const keys = new Set(services.filter(s => timeValue(s.departure) >= Date.now()).map(s => `${s.routeId}/${s.shapeId}`));
-    const signature = JSON.stringify([state.mapOnly, state.routeRevision, [...keys]]);
+    const services = !state.selected && !state.onboard ? data?.services || [] : [];
+    const focus = `${data?.departure?.routeId}/${data?.departure?.shapeId}`;
+    const routes = new Map();
+    for (const service of services) {
+      const key = `${service.routeId}/${service.shapeId}`;
+      if (service.shapeId && (state.mapOnly || key !== focus || !data.geometry?.length) && timeValue(service.departure) >= Date.now()) {
+        routes.set(key, nearbyRoute(service).routeColor);
+      }
+    }
+    const signature = JSON.stringify([state.routeRevision, [...routes]]);
     if (signature === state.nearbyOverviewKey) return;
     state.nearbyOverviewKey = signature; state.nearbyOverviewLayers.clearLayers();
     for (const line of state.routeCatalog || []) {
-      if (!keys.has(`${line.routeId}/${line.shapeId}`) || !line.geometry?.length) continue;
-      L.polyline(line.geometry, { color: routeColor(line), weight: 4, opacity: .85, interactive: false, className: 'nearby-overview-route' }).addTo(state.nearbyOverviewLayers);
+      const color = routes.get(`${line.routeId}/${line.shapeId}`);
+      if (!color || !line.geometry?.length) continue;
+      L.polyline(line.geometry, { color, weight: 3, opacity: .73, interactive: false, pane: 'nearbyAlternatives', className: 'nearby-overview-route' }).addTo(state.nearbyOverviewLayers);
     }
   }
 
@@ -915,6 +938,56 @@
     $('perth-clock').textContent = perthTime.format(new Date());
   }
 
+  const weatherCodes = {
+    0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Fog',
+    51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle',
+    61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain',
+    71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Light showers',
+    81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Snow showers', 95: 'Thunderstorms',
+    96: 'Thunderstorms with hail', 99: 'Thunderstorms with hail'
+  };
+  const localRequests = {};
+  let localMoveTimer;
+
+  function refreshLocalConditions() {
+    if (document.hidden) return;
+    const gps = state.userLocation, centre = map.getCenter();
+    const point = state.locationConsent && gps?.accuracy && gps.accuracy <= 200 && Date.now() - gps.timestamp < 300000
+      ? gps : { lat: centre.lat, lon: centre.lng };
+    const inRegion = point.lat >= -33.5 && point.lat <= -30.5 && point.lon >= 114.5 && point.lon <= 117.5;
+    for (const [kind, step, ttl] of [['suburb', .003, 86400000], ['weather', .02, 600000]]) {
+      const at = inRegion ? [point.lat, point.lon].map(value => (Math.round(value / step) * step).toFixed(3)).join(',') : '';
+      const previous = localRequests[kind];
+      if (previous?.at === at && Date.now() < previous.refreshAt) continue;
+      previous?.controller.abort();
+      const controller = new AbortController(), request = { at, controller, refreshAt: Date.now() + ttl };
+      localRequests[kind] = request;
+      if (previous?.at !== at) {
+        if (kind === 'suburb') $('current-suburb').textContent = inRegion ? 'Perth, WA' : 'Map area';
+        else $('local-weather').hidden = true;
+      }
+      if (!at) continue;
+      api(kind, { at }, controller.signal).then(data => {
+        if (localRequests[kind] !== request) return;
+        if (kind === 'suburb' && typeof data.suburb === 'string' && data.suburb) {
+          $('current-suburb').textContent = data.suburb;
+          $('current-suburb').title = `${data.suburb} · Photon / OpenStreetMap contributors`;
+        }
+        if (kind === 'weather' && Number.isFinite(data.temperature)) {
+          const condition = weatherCodes[data.weatherCode] || '';
+          $('local-temperature').textContent = `${Math.round(data.temperature)}°C`;
+          $('local-weather-condition').textContent = condition;
+          $('local-weather').title = [condition, 'Current weather estimate from Open-Meteo'].filter(Boolean).join(' · ');
+          $('local-weather').hidden = false;
+        }
+      }).catch(() => {
+        if (localRequests[kind] !== request) return;
+        request.refreshAt = Date.now() + 120000;
+        if (kind === 'weather') $('local-weather').hidden = true;
+      });
+    }
+  }
+
   async function loadStatus() {
     try {
       const status = await api('status');
@@ -1097,6 +1170,7 @@
       searchProgress('nearby', '');
     }
     state.nearbyRenderKey = ''; stopNearbyTransition();
+    state.nearbyColors.clear();
     state.nearbyBusData = null; state.nearbyPendingCamera = null;
     if (state.nearbyBusLayers) state.nearbyBusLayers.clearLayers();
     if (state.nearbyLabelLayers) state.nearbyLabelLayers.clearLayers();
@@ -1121,13 +1195,14 @@
     state.nearbyBusStop = service.stopId || service.stop?.id || '';
     state.nearbyServiceKey = service.key; state.nearbyFocused = true; state.nearbyVerifyWalk = true;
     state.nearbyPendingCamera = null;
-    state.nearbyCamera = 'local'; state.nearbyFitPending = true;
+    state.nearbyCamera = state.onboard ? 'local' : 'full'; state.nearbyFitPending = true;
     if (state.onboard) state.onboard.place = null;
     fetchNearbyBus(true);
   }
 
   function fitNearbyView(full = false) {
     const data = state.nearbyBusData; if (!data) return;
+    full = full && data.geometry?.length > 1;
     if (state.zooming) {
       state.nearbyPendingCamera = full ? 'full' : 'local';
       if (!state.nearbyZoomFitQueued) {
@@ -1142,6 +1217,7 @@
     }
     const points = full && data.geometry?.length > 1 ? [...data.geometry] : [];
     const extend = p => { if (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))) points.push([Number(p.lat), Number(p.lon)]); };
+    if (full) extend(data.stop);
     if (!full) {
       if (!state.nearbyFocused && data.centre) {
         const c = data.centre, r = data.radius || 500;
@@ -1154,7 +1230,9 @@
     if (!points.length) return;
     state.nearbyCamera = full ? 'full' : 'local'; state.programmaticView = true;
     const height = $('nearby-bus').getBoundingClientRect().height;
-    map.fitBounds(L.latLngBounds(points), { paddingTopLeft: state.mapOnly ? [30, mapOnlyTop()] : [isMobile() ? 35 : (state.panelOpen ? 425 : 40), 95],
+    const panel = $('journey-panel').getBoundingClientRect();
+    const left = !isMobile() && panel.width ? panel.right + 30 : 35;
+    map.fitBounds(L.latLngBounds(points), { paddingTopLeft: state.mapOnly ? [30, mapOnlyTop()] : [left, 110],
       paddingBottomRight: state.mapOnly ? [35, 80] : [75, Math.min(map.getSize().y * .42, height + (isMobile() ? 115 : 55))], maxZoom: full ? 16 : 17,
       animate: !reducedMotion, duration: .5 });
     clearTimeout(state.nearbyCameraTimer);
@@ -1164,41 +1242,51 @@
   function drawNearbyLabels() {
     if (!state.nearbyLabelLayers) state.nearbyLabelLayers = L.layerGroup().addTo(map);
     state.nearbyLabelLayers.clearLayers(); state.nearbyCountdownNodes = [];
-    const data = state.nearbyBusData; if (!data || !nearbyBusEnabled() || (state.pickField && !state.mapOnly)) return;
+    const data = state.nearbyBusData;
+    if (!data || !nearbyBusEnabled() || (state.pickField && !state.mapOnly)) return;
     const services = [...(data.services || [])].sort((a, b) => Number(b.key === data.departure?.key) - Number(a.key === data.departure?.key));
-    const occupied = [], size = map.getSize(), bottom = size.y - (state.mapOnly ? 80 : isMobile() ? 215 : 150);
+    const occupied = [], size = map.getSize(), dots = new Set(), diameter = 46;
     const origin = $('map').getBoundingClientRect();
-    for (const el of document.querySelectorAll('#nearby-bus,.map-controls,#journey-panel,#leave-widget,#station-guidance,.nearby-boarding-label,.gps-marker,.gps-status,#map-warning,#map-hint,#map-toast,.topbar,.panel-launcher,.follow-control')) {
-      const r = el.getBoundingClientRect();
-      if (r.width && r.height) occupied.push({x:r.left-origin.left-6,y:r.top-origin.top-6,w:r.width+12,h:r.height+12});
+    for (const el of document.querySelectorAll('#nearby-bus,.map-controls,#journey-panel,#leave-widget,#station-guidance,#search-progress,.gps-marker,#map-warning,#map-hint,#map-toast,.topbar,.panel-launcher,.follow-control')) {
+      const box = el.getBoundingClientRect();
+      if (box.width && box.height) occupied.push(L.bounds([box.left - origin.left - 5, box.top - origin.top - 5],
+        [box.right - origin.left + 5, box.bottom - origin.top + 5]));
     }
+    const withinView = L.bounds([8, state.mapOnly ? 15 : 65], [size.x - 8, size.y - 55]);
+    const radii = [40, 67, 106, 145];
+    const angles = [-90, 0, 180, 90, -45, -135, 45, 135].map(angle => angle * Math.PI / 180);
     let placed = 0;
     for (const service of services) {
-      if (placed >= 6) break;
-      if (!service.stop) continue;
-      const p = map.latLngToContainerPoint([service.stop.lat, service.stop.lon]);
-      if (p.x < 0 || p.x > size.x || p.y < 60 || p.y > bottom + 60) continue;
-      const left = p.x + 218 > size.x - 65, x = Math.max(8, Math.min(p.x + 17, size.x - 62 - 194));
-      let offset = null;
-      for (const dy of [-76, 0, 76, -152, 152, -228, 228]) {
-        const rect = { x, y: p.y - 22 + dy, w: 194, h: 62 };
-        if (rect.x < 8 || rect.x + rect.w > size.x - 58 || rect.y < (state.mapOnly ? 15 : 85) || rect.y + rect.h > bottom) continue;
-        if (occupied.some(r => rect.x < r.x + r.w + 4 && rect.x + rect.w + 4 > r.x && rect.y < r.y + r.h + 4 && rect.y + rect.h + 4 > r.y)) continue;
-        offset = dy; occupied.push(rect); placed++; break;
+      if (placed >= 12) break;
+      if (!service.stop || timeValue(service.departure) < Date.now()) continue;
+      const stop = L.latLng(service.stop.lat, service.stop.lon), source = map.latLngToContainerPoint(stop);
+      if (!map.getBounds().contains(stop)) continue;
+      let centre;
+      for (const radius of radii) {
+        for (const angle of angles) {
+          const point = source.add([Math.round(radius * Math.cos(angle)), Math.round(radius * Math.sin(angle))]);
+          const rect = L.bounds(point.subtract([diameter / 2 + 2, diameter / 2 + 2]), point.add([diameter / 2 + 2, diameter / 2 + 2]));
+          if (!withinView.contains(rect) || occupied.some(used => used.intersects(rect))) continue;
+          centre = point; occupied.push(rect); break;
+        }
+        if (centre) break;
       }
-      if (offset === null) continue;
-      const body = styleRoute(make('div', `nearby-map-anchor${left ? ' is-left' : ''}`), service);
-      body.append(make('span', 'nearby-stop-dot'));
-      const button = nearbyButton('', () => selectNearbyService(service), 'nearby-map-option');
-      button.style.top = `${offset}px`; button.style.left = `${x - p.x + 22}px`; button.style.right = 'auto'; button.setAttribute('aria-pressed', String(service.key === data.departure?.key));
-      button.setAttribute('aria-label', `${service.mode} ${service.routeName} to ${service.headsign}, ${service.stop.name}. Show boarding stop and route`);
-      const line = make('span', 'nearby-map-line');
-      line.append(make('b', 'nearby-route-badge', serviceLabel(service)), make('span', 'nearby-map-destination', `→ ${service.headsign || service.destination}`));
-      const counter = make('b', 'nearby-map-minutes'); line.append(counter); state.nearbyCountdownNodes.push({ node: counter, service });
-      button.append(line, make('small', '', `${service.stop.code ? `Stop ${service.stop.code} · ` : ''}${service.stop.name}`)); body.append(button);
-      if (offset) { const leader = make('span', 'nearby-label-leader'); leader.style.height = `${Math.abs(offset)}px`; leader.style.top = `${Math.min(0, offset) + 22}px`; body.append(leader); }
-      L.marker([service.stop.lat, service.stop.lon], { icon: L.divIcon({ html: body, className: 'nearby-label-marker', iconSize: [44, 44], iconAnchor: [22, 22] }),
-        keyboard: false, zIndexOffset: service.key === data.departure?.key ? 2200 : 1800, bubblingMouseEvents: false }).addTo(state.nearbyLabelLayers);
+      if (!centre) continue;
+      const style = nearbyRoute(service), color = style.routeColor, target = map.containerPointToLatLng(centre);
+      const button = styleRoute(nearbyButton('', () => selectNearbyService(service), 'nearby-map-option'), style);
+      button.setAttribute('aria-pressed', String(service.key === data.departure?.key));
+      const counter = make('b', 'nearby-map-minutes');
+      button.append(counter, make('small', 'nearby-map-route', serviceLabel(service)));
+      state.nearbyCountdownNodes.push({ node: counter, service, button });
+      L.polyline([stop, target], { pane: 'nearbyStopLeaders', color, opacity: .9, weight: 2, interactive: false, className: 'nearby-countdown-leader' }).addTo(state.nearbyLabelLayers);
+      const pointKey = `${stop.lat},${stop.lng}`;
+      if (!dots.has(pointKey)) {
+        L.circleMarker(stop, { pane: 'nearbyStopLeaders', color: '#fff', weight: 1.5, fillColor: color, fillOpacity: 1, radius: 4, interactive: false }).addTo(state.nearbyLabelLayers);
+        dots.add(pointKey);
+      }
+      L.marker(target, { icon: L.divIcon({ html: button, className: 'nearby-label-marker', iconSize: [diameter, diameter], iconAnchor: [diameter / 2, diameter / 2] }),
+        keyboard: false, zIndexOffset: 2200, bubblingMouseEvents: false }).addTo(state.nearbyLabelLayers);
+      placed++;
     }
     state.nearbyCountdownNodes.push(...[...$('nearby-bus').querySelectorAll('.nearby-direction')].map(row => row.nearbyCounter).filter(Boolean));
     updateNearbyBusCountdown();
@@ -1234,11 +1322,15 @@
     }
     if(!state.nearbyBusMarker || state.nearbyBusMarker.nextstopNearbyId!==id){
       if(state.nearbyBusMarker){if(state.nearbyBusMarker.nextstopAnimation)cancelAnimationFrame(state.nearbyBusMarker.nextstopAnimation);map.removeLayer(state.nearbyBusMarker);}
-      state.nearbyBusMarker=L.marker([vehicle.position.lat,vehicle.position.lon],{icon:vehicleIcon(vehicle,state.nearbyFocused),zIndexOffset:3500,bubblingMouseEvents:false}).addTo(map).bindPopup(servicePopup(vehicle,true));
+      state.nearbyBusMarker=L.marker([vehicle.position.lat,vehicle.position.lon],{zIndexOffset:1800,bubblingMouseEvents:false}).addTo(map).bindPopup(servicePopup(vehicle,true));
       state.nearbyBusMarker.nextstopNearbyId=id;
     }
-    const iconKey=JSON.stringify([vehicle.routeName,vehicle.mode,vehicle.routeColor,vehicle.routeTextColor,state.nearbyFocused]);
-    if(state.nearbyBusMarker.nextstopNearbyIcon!==iconKey){state.nearbyBusMarker.setIcon(vehicleIcon(vehicle,state.nearbyFocused));state.nearbyBusMarker.nextstopNearbyIcon=iconKey;}
+    const style=nearbyRoute(data.departure || vehicle);
+    if(state.nearbyBusMarker.nextstopNearbyIcon!==style.routeColor){
+      const badge=styleRoute(make('b','nearby-vehicle-countdown'),style);
+      state.nearbyBusMarker.setIcon(L.divIcon({html:badge,className:'nearby-vehicle-marker',iconSize:[36,36],iconAnchor:[18,18]}));
+      state.nearbyBusMarker.nextstopNearbyIcon=style.routeColor;
+    }
     moveMarker(state.nearbyBusMarker,{...vehicle,...vehicle.position},vehicle.generatedAt);
     const duplicate=state.markers.get(String(id));
     if(duplicate){if(duplicate.nextstopAnimation)cancelAnimationFrame(duplicate.nextstopAnimation);map.removeLayer(duplicate);state.markers.delete(String(id));}
@@ -1252,7 +1344,7 @@
     const renderKey=JSON.stringify([data.services,data.stop,data.departure,data.geometry,data.walk,data.onboard,data.place,data.centre,data.radius,state.nearbyFocused]);
     if(renderKey===state.nearbyRenderKey){
       updateNearbyVehicle(data);updateNearbyBusCountdown();renderMapOnlyServices();
-      if(state.nearbyFitPending){state.nearbyFitPending=false;fitNearbyView(false);}return;
+      if(state.nearbyFitPending){state.nearbyFitPending=false;fitNearbyView(state.nearbyCamera === 'full');}return;
     }
     state.nearbyRenderKey=renderKey;
     if (!map.getPane('nearbyBusRoutes')) { map.createPane('nearbyBusRoutes'); map.getPane('nearbyBusRoutes').style.zIndex = '450'; map.getPane('nearbyBusRoutes').style.pointerEvents = 'none'; }
@@ -1287,14 +1379,14 @@
       }
     } else if (bus) card.append(make('strong', 'nearby-compact-title', `${bus.routeName} → ${bus.headsign}`));
     if (bus) {
-      styleRoute(card, bus);
+      styleRoute(card, nearbyRoute(bus));
       card.append(make('span', 'nearby-stop', `${bus.stop?.code ? `Stop ${bus.stop.code} · ` : ''}${data.stop.name} · ${Math.round(data.stop.distance || 0)} m${context ? ' from alighting' : ' away'}`), make('span', 'nearby-countdown'));
       if (data.geometry?.length > 1) {
         L.polyline(data.geometry, { pane: 'nearbyBusRoutes', color: '#fff', weight: 8, opacity: .95, interactive: false }).addTo(state.nearbyBusLayers);
-        L.polyline(data.geometry, { pane: 'nearbyBusRoutes', color: routeColor(bus), weight: 4, opacity: state.nearbyFocused ? 1 : .65, interactive: false }).addTo(state.nearbyBusLayers);
+        L.polyline(data.geometry, { pane: 'nearbyBusRoutes', color: nearbyRoute(bus).routeColor, weight: 5, opacity: .95, interactive: false }).addTo(state.nearbyBusLayers);
         controls.append(nearbyButton('Show full route', () => fitNearbyView(true)), nearbyButton('Back to stop', () => fitNearbyView(false)));
       }
-      L.circleMarker([data.stop.lat, data.stop.lon], { radius: 8, color: '#14201d', weight: 2, fillColor: '#c2f65b', fillOpacity: 1, className: 'nearby-boarding-dot', interactive: false })
+      L.circleMarker([data.stop.lat, data.stop.lon], { radius: 7, color: '#fff', weight: 2, fillColor: nearbyRoute(bus).routeColor, fillOpacity: 1, className: 'nearby-boarding-dot', interactive: false })
         .bindTooltip(`Board here · ${data.stop.name}`, { permanent: false, direction: 'bottom', className: 'nearby-boarding-label' }).addTo(state.nearbyBusLayers);
       if (!state.onboard) controls.append(nearbyButton("I'm on this service", () => {
         state.onboard = { trip: bus.tripId, date: bus.serviceDate, routeName: bus.routeName, after: 0, alight: 0 };
@@ -1323,7 +1415,7 @@
     details.append(make('summary', '', `Nearby options · ${(data.services || []).length} directions`));
     const list = make('div', 'nearby-directions');
     for (const service of data.services || []) {
-      const row = styleRoute(nearbyButton('', () => selectNearbyService(service), 'nearby-direction'), service);
+      const row = styleRoute(nearbyButton('', () => selectNearbyService(service), 'nearby-direction'), nearbyRoute(service));
       row.setAttribute('aria-pressed', String(service.key === bus?.key));
       const counter = make('b', 'nearby-list-minutes');
       row.append(make('strong', '', `${service.mode} ${service.routeName} → ${service.headsign}`), make('span', '', `${service.stopName || service.stop.name} · ${Math.round(service.stop.distance)} m${service.later ? ' · later service' : ''}`), counter);
@@ -1344,7 +1436,8 @@
     updateNearbyBusCountdown();
     renderMapOnlyServices();
     if (context && state.onboard) state.onboard.after = Math.max(state.onboard.after || 0, context.passedSequence || 0);
-    if (state.nearbyFitPending) { state.nearbyFitPending = false; fitNearbyView(false); }
+    if (state.nearbyFitPending) { state.nearbyFitPending = false; fitNearbyView(state.nearbyCamera === 'full'); }
+    else if (state.nearbyCamera === 'full' && data.geometry?.some(point => !map.getBounds().contains(point))) fitNearbyView(true);
     else if (state.nearbyCamera === 'local' && !map.getBounds().pad(-.2).contains([centre.lat, centre.lon])) fitNearbyView(false);
   }
 
@@ -1353,9 +1446,31 @@
     if (!nearbyBusEnabled()) { clearNearbyBus(); return; }
     if (Date.now() - timeValue(data.generatedAt) > 45000) { clearNearbyBus(false); if(!state.nearbyBusController&&!document.hidden)fetchNearbyBus(true);return; }
     const text = service => timeValue(service.departure) < Date.now() ? 'Left' : timeValue(service.arrival) <= Date.now() ? 'Due' : `${Math.ceil((timeValue(service.arrival) - Date.now()) / 60000)} min`;
-    for (const { node, service } of state.nearbyCountdownNodes || []) node.textContent = text(service);
+    for (const { node, service, button } of state.nearbyCountdownNodes || []) {
+      const remaining = text(service);
+      if (node.textContent === remaining) continue;
+      node.textContent = remaining;
+      if (button) {
+        const label = `${service.mode} ${service.routeName} to ${service.headsign}, ${remaining}. ${service.stop.name} · scheduled ${clock(service.arrival)}. Show route`;
+        button.setAttribute('aria-label', label);
+        button.title = label;
+      }
+    }
     const bus = data.departure, node = $('nearby-bus').querySelector('.nearby-countdown');
     if (bus && node) node.textContent = `${text(bus)} · ${bus.later ? 'later service' : 'scheduled'} ${clock(bus.arrival)}${bus.accessVerified ? ' · walk checked' : ''}`;
+    const moving = state.nearbyBusMarker?.getElement();
+    if (bus && moving) {
+      const countdown = text(bus);
+      moving.querySelector('.nearby-vehicle-countdown').textContent = countdown.replace(' min', '');
+      moving.setAttribute('aria-label', `${bus.routeName} · ${countdown} · estimated vehicle position`);
+      const box = moving.getBoundingClientRect();
+      const covered = state.nearbyCountdownNodes.some(({ button }) => {
+        if (!button) return false;
+        const stop = button.getBoundingClientRect();
+        return stop.width && stop.left < box.right + 4 && stop.right > box.left - 4 && stop.top < box.bottom + 4 && stop.bottom > box.top - 4;
+      });
+      moving.style.visibility = covered ? 'hidden' : '';
+    }
     if (bus && timeValue(bus.departure) < Date.now() && !state.nearbyBusController && Date.now()-state.nearbyBusFetched>3000 && !document.hidden) fetchNearbyBus(true);
   }
 
@@ -1420,10 +1535,11 @@
     const point = { lat: Number(position.coords.latitude), lon: Number(position.coords.longitude), accuracy: Number.isFinite(accuracy) && accuracy > 0 ? accuracy : null, timestamp: Number(position.timestamp) || Date.now() };
     if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return false;
     const previous = state.userLocation;
-    if (!previous && !state.selected) { state.nearbyCamera = 'local'; state.nearbyFitPending = true; }
+    if (!previous && !state.selected) { state.nearbyCamera = 'full'; state.nearbyFitPending = true; }
     if (previous && point.timestamp < previous.timestamp) return false;
     if (previous && point.timestamp === previous.timestamp && point.accuracy !== null && previous.accuracy !== null && point.accuracy >= previous.accuracy && map.distance([previous.lat, previous.lon], [point.lat, point.lon]) < point.accuracy) return false;
     state.userLocation = point;
+    refreshLocalConditions();
     clearTimeout(state.locationRetryTimer);
     state.locationRetryTimer = null;
     state.locationRetryCount = 0;
@@ -1523,7 +1639,7 @@
     $('use-location').disabled = true;
     $('gps-status').hidden = false;
     $('gps-status').textContent = 'Finding GPS…';
-    state.nearbyCamera = 'local'; state.nearbyFitPending = true;
+    state.nearbyCamera = state.onboard ? 'local' : 'full'; state.nearbyFitPending = true;
     navigator.geolocation.getCurrentPosition(position => {
       $('use-location').disabled = false;
       state.locationConsent = true;
@@ -3294,7 +3410,9 @@
       $('network-count').textContent = 'Connection needed';
       return;
     }
-    map = L.map('map', { zoomControl: false, center: [state.origin.lat, state.origin.lon], zoom: STREET_ZOOM, minZoom: 9, maxZoom: 19, zoomAnimation: !reducedMotion, preferCanvas: true });
+    map = L.map('map', { zoomControl: false, center: [state.origin.lat, state.origin.lon], zoom: STREET_ZOOM, minZoom: 8, maxZoom: 19, zoomAnimation: !reducedMotion, preferCanvas: true });
+    map.createPane('nearbyAlternatives').style.zIndex = 435;
+    map.createPane('nearbyStopLeaders').style.zIndex = 580;
     for (const [layer, order] of Object.entries(pinPaneOrder)) map.createPane(`${layer}Pins`).style.zIndex = order;
     if (isMobile()) {
       map.setView([state.origin.lat, state.origin.lon], STREET_ZOOM, { animate: false });
@@ -3339,6 +3457,7 @@
       if (isMobile()) setPanel(false);
     });
     map.on('moveend', () => {
+      clearTimeout(localMoveTimer); localMoveTimer = setTimeout(refreshLocalConditions, 700);
       if (state.nearbyBusData) drawNearbyLabels();
       drawNetworkLines(); clearTimeout(moveTimer); moveTimer = setTimeout(fetchVehicles, 350);
       if (map.getZoom() >= STREET_ZOOM) {
@@ -3530,6 +3649,7 @@
     });
     bindMapOnlyControls();
     updateClock();
+    refreshLocalConditions();
     setPanel(false);
     loadStatus();
     loadRouteCatalog();
@@ -3558,7 +3678,7 @@
       }
       if (state.firstWalkFocus && (!transitLegs()[0] || timeValue(transitLegs()[0].departure) <= Date.now())) setFollow(true);
     }, 1000);
-    setInterval(() => { if (!document.hidden) loadStatus(); }, 60000);
+    setInterval(() => { if (!document.hidden) { loadStatus(); refreshLocalConditions(); } }, 60000);
     setInterval(() => { if (!document.hidden) refreshRouteCatalog(); }, 300000);
     setInterval(() => { if (!document.hidden) fetchToilets(); }, 120000);
   }

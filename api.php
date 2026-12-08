@@ -78,6 +78,10 @@ try {
         else { echo $json; }
         exit;
     }
+    if (in_array($action,['weather','suburb'],true)) {
+        echo json_encode(App\LocalConditions::load($action,point($_GET['at'] ?? '')),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+        exit;
+    }
     $service=is_file(APP_VAR.'/transit.sqlite') ? new App\Transit() : new App\Demo();
     switch ($action) {
         case 'status':

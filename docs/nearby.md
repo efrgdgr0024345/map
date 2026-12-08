@@ -11,13 +11,14 @@ departure in the following 24 hours is marked as a later service. While you
 stay in place, departure updates can reuse the stop list for two minutes. The
 map shows what the app is checking when you start a search or select a service.
 
-Up to six collision-aware labels show a route, its destination, scheduled
-minutes and actual boarding stop. **Nearby options** expands the remaining
-directions without leaving a large list open over the map. Other-direction
-services use their own boarding stop and countdown. A tap checks the walking
-path and selects the exact directional trip. **Show full route** and **Back to
-stop** switch between the whole trip and the local boarding context. Panning
-pauses automatic camera movement; **Back to stop** resumes local following.
+Up to twelve numbered circles show the scheduled minutes at boarding stops
+in view. Each circle has a leader line to its actual stop. Circles use the
+same colour as their route, with different colours for nearby routes that
+share a published colour. **Nearby options** lists all the directions and
+their stops. The map fits the entire selected trip when Nearby starts or a
+different direction is selected. A tap also checks the walk to board.
+**Back to stop** returns to the boarding context. Panning pauses automatic
+camera movement. **Show full route** fits the selected trip again.
 
 ## Riding and getting off
 
