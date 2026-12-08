@@ -13,7 +13,13 @@ try{for(const width of[390,1366]){
  check(await page.locator('.poi-marker').count()>0,`${width}px nearby POIs appear on the map`);
  const requests=poiRequests;await page.evaluate(()=>Nextstop.getMap().panBy([80,0],{animate:false}));await page.evaluate(()=>Nextstop.getMap().panBy([-160,0],{animate:false}));await page.waitForTimeout(200);
  check(poiRequests===requests,`${width}px panning redraws local POIs without downloading them again`);
- await page.locator('#map-pois').click();check(await page.locator('.poi-marker').count()===0&&await page.locator('#map-pois').getAttribute('aria-pressed')==='false',`${width}px POI toggle hides the layer`);await page.locator('#map-pois').click();
+ await page.locator('#map-pois').click();check(await page.locator('.poi-marker').count()===0&&await page.locator('#map-pois').getAttribute('aria-pressed')==='false',`${width}px POI toggle hides the layer`);
+ await page.evaluate(()=>Nextstop.getMap().setView([-32.45,115.85],12,{animate:false}));
+ await page.locator('#map-pois').click();
+ await page.waitForFunction(()=>Nextstop.getMap().getZoom()>=16&&[...document.querySelectorAll('.poi-marker')].some(pin=>{
+  const box=pin.getBoundingClientRect();return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('.poi-marker')===pin;
+ }));
+ check(poiRequests===requests,`${width}px shortcut focuses a catalogue pin without reloading the catalogue`);
  await page.evaluate(()=>Nextstop.getMap().setView([-31.9572755,115.8691753],17,{animate:false}));
  const marker=page.locator('.poi-marker[title="The Perth Mint · Perth place"]');await marker.waitFor();await marker.click();
  check((await page.locator('.poi-popup').textContent()).includes('The Perth Mint'),`${width}px POI popup shows the actual catalogue name`);

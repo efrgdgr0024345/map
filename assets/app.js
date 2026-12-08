@@ -12,9 +12,11 @@
     finalising: 'Checking that you can make each connection…',
     'nearby-stops': 'Finding the closest boarding stops…',
     'nearby-departures': 'Checking which services you can catch…',
-    alighting: 'Checking where to get off…'
+    alighting: 'Checking where to get off…',
+    'layer-pins': 'Looking for map pins…'
   };
-  const searchProgressState = { plan: '', nearby: '' };
+  const searchProgressState = { plan: '', nearby: '', layer: '' };
+  const pinPaneOrder = { phones: 601, places: 602, toilets: 603, showers: 604 };
   // Temporary last-mile test threshold; increase this value for production tuning.
   const LAST_MILE_UBER_THRESHOLD_SECONDS = 180;
   const LAST_MILE_UBER_FARE = { baseAud: 5, perKmAud: 2.2, minimumAud: 8, roadFactor: 1.25 };
@@ -89,7 +91,71 @@
   };
   const perthTime = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit', hour12: true });
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let map, journeyLayers, networkLayers, stopLayers, moveTimer;
+  let map, journeyLayers, networkLayers, stopLayers, moveTimer, layerFocus, movingToLayer, foregroundPins;
+
+  function startLayerFocus(layer) {
+    layerFocus = { layer };
+    searchProgress('layer', 'layer-pins');
+    return layerFocus;
+  }
+
+  function cancelLayerFocus(layer) {
+    if (layerFocus && (!layer || layerFocus.layer === layer)) {
+      layerFocus = null;
+      searchProgress('layer', '');
+    }
+  }
+
+  function layerPinArea() {
+    const size = map.getSize();
+    const panel = $('journey-panel').getBoundingClientRect();
+    const nearby = $('nearby-bus').getBoundingClientRect();
+    const left = !state.mapOnly && !isMobile() && panel.width ? panel.right + 28 : 28;
+    const bottom = isMobile() ? Math.min(size.y - 112, nearby.height ? nearby.top - 28 : size.y, panel.height ? panel.top - 28 : size.y) : size.y - 112;
+    return L.bounds([left, 110], [Math.max(left, size.x - 80), Math.max(110, bottom)]);
+  }
+
+  function focusLayerShortcut(layer, enabled, markers) {
+    if (layerFocus?.layer === layer) return null;
+    if (enabled && markers && map.getZoom() >= STREET_ZOOM) {
+      const area = layerPinArea();
+      const visible = markers.getLayers().some(marker => {
+        const pin = marker.getElement();
+        if (!pin || !area.contains(map.latLngToContainerPoint(marker.getLatLng()))) return false;
+        const { x, y, width, height } = pin.getBoundingClientRect();
+        return pin.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      if (visible) return null;
+    }
+    return startLayerFocus(layer);
+  }
+
+  function finishLayerFocus(focus, points, emptyMessage) {
+    if (!focus || focus !== layerFocus) return false;
+    cancelLayerFocus();
+    if (!points.length) { mapToast(emptyMessage); return false; }
+    if (foregroundPins) map.getPane(`${foregroundPins}Pins`).style.zIndex = pinPaneOrder[foregroundPins];
+    foregroundPins = focus.layer;
+    map.getPane(`${foregroundPins}Pins`).style.zIndex = 625;
+    pauseMapFollowing();
+    map.closePopup();
+    if (isMobile() && state.panelOpen) setPanel(false);
+    const size = map.getSize(), safeArea = layerPinArea();
+    const coords = point => [point.lat, point.lon];
+    if (map.getZoom() >= STREET_ZOOM && points.some(point => safeArea.contains(map.latLngToContainerPoint(coords(point))))) return true;
+    const anchor = safeArea.getCenter(), startingPoint = map.containerPointToLatLng(anchor);
+    let closest = points[0], distance = map.distance(startingPoint, coords(closest));
+    for (const point of points) {
+      const next = map.distance(startingPoint, coords(point));
+      if (next < distance) { closest = point; distance = next; }
+    }
+    const zoom = Math.max(map.getZoom(), STREET_ZOOM);
+    const centre = map.unproject(map.project(coords(closest), zoom).add(size.divideBy(2)).subtract(anchor), zoom);
+    movingToLayer = focus.layer;
+    try { map.setView(centre, zoom, { animate: false }); }
+    finally { movingToLayer = null; }
+    return true;
+  }
 
   function syncSettings() {
     for (const input of $('settings').querySelectorAll('[data-setting]')) input.checked = settings[input.dataset.setting];
@@ -102,13 +168,13 @@
     }
   }
 
-  function setSetting(key, enabled, announce = true) {
+  function setSetting(key, enabled) {
     settings[key] = enabled;
     try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch {}
     syncSettings();
     if (key === 'places') window.NextstopPois?.setEnabled(enabled);
-    if (key === 'phones' && state.phonesEnabled !== enabled) togglePhones(announce);
-    if (key === 'toilets' && state.toiletsEnabled !== enabled) toggleToilets(announce);
+    if (key === 'phones') setPhonesVisible(enabled);
+    if (key === 'toilets') setToiletsVisible(enabled);
     if (key === 'openToiletsOnly') { renderToilets(); updateToiletControl(); }
     if (key === 'showers') setShowersVisible(enabled);
     if (key === 'nearby') {
@@ -133,16 +199,19 @@
     const dialog = $('settings');
     $('open-settings').addEventListener('click', () => dialog.showModal());
     $('close-settings').addEventListener('click', () => dialog.close());
-    $('map-showers').addEventListener('click', () => setShowersVisible(!state.showersEnabled));
+    $('map-showers').addEventListener('click', () => {
+      const focus = focusLayerShortcut('showers', state.showersEnabled, showerLayers);
+      setShowersVisible(Boolean(focus), focus);
+    });
     dialog.addEventListener('change', event => {
-      if (event.target.dataset.setting) setSetting(event.target.dataset.setting, event.target.checked, false);
+      if (event.target.dataset.setting) setSetting(event.target.dataset.setting, event.target.checked);
     });
     dialog.querySelectorAll('[data-settings-icon]').forEach(label => {
       label.prepend($(label.dataset.settingsIcon).querySelector('svg').cloneNode(true));
     });
     syncSettings();
-    if (settings.phones) togglePhones(false);
-    if (settings.toilets) toggleToilets(false);
+    if (settings.phones) setPhonesVisible(true);
+    if (settings.toilets) setToiletsVisible(true);
     if (settings.notices) loadStopNotices();
     if (settings.showers) setShowersVisible(true);
   }
@@ -178,7 +247,7 @@
         const symbol = $('map-showers').querySelector('svg').cloneNode(true);
         const icon = L.divIcon({ html: symbol, className: 'shower-marker', iconSize: [40, 40], iconAnchor: [20, 20] });
         const point = [site.lat, site.lon];
-        const marker = L.marker(point, { icon, title: `${site.name} · shower service`, alt: `${site.name} · shower service`, bubblingMouseEvents: false, zIndexOffset: 1250 })
+        const marker = L.marker(point, { icon, pane: 'showersPins', title: `${site.name} · shower service`, alt: `${site.name} · shower service`, bubblingMouseEvents: false, zIndexOffset: 1250 })
           .bindPopup(() => showerPopup(site), toiletPopupOptions()).addTo(layer);
         const button = nearbyButton(site.name, async () => {
           if (!settings.showers) return;
@@ -192,39 +261,46 @@
         button.append(make('small', '', site.address));
         list.append(button);
       }
-      if (!layer.getLayers().length) throw new Error('Shower locations are unavailable');
+      if (!layer.getLayers().length) list.append(make('p', '', 'No shower services are listed.'));
       showerLayers = layer;
       return layer;
     }).catch(error => { showerRequest = null; throw error; });
     return showerRequest;
   }
 
-  function setShowersVisible(visible) {
+  function setShowersVisible(visible, focus = null) {
     state.showersEnabled = visible;
+    if (!visible) cancelLayerFocus('showers');
     const button = $('map-showers');
     const label = visible ? 'Hide shower services' : 'Show shower services';
     button.setAttribute('aria-pressed', String(visible));
     button.setAttribute('aria-label', label);
     button.title = label;
-    return updateShowers();
+    return updateShowers(focus);
   }
 
-  function showShowerError() {
+  function showShowerError(focus) {
     if (!state.showersEnabled) return;
     const retry = nearbyButton('Retry shower locations', updateShowers, 'shower-location-button');
     $('shower-location-list').replaceChildren(retry);
-    if (!$('settings').open) mapToast('Shower locations couldn’t load.', true, { label: 'Retry', run: updateShowers });
+    if (focus) finishLayerFocus(focus, [], 'Shower locations couldn’t load.');
+    else if (!$('settings').open) mapToast('Shower locations couldn’t load.', true, { label: 'Retry', run: updateShowers });
   }
 
-  async function updateShowers() {
+  async function updateShowers(focus = null) {
     if (!state.showersEnabled) {
       if (showerLayers) map.removeLayer(showerLayers);
       return;
     }
     try {
       const layer = await loadShowers();
-      if (state.showersEnabled && !map.hasLayer(layer)) layer.addTo(map);
-    } catch { showShowerError(); }
+      if (!state.showersEnabled) return;
+      if (!map.hasLayer(layer)) layer.addTo(map);
+      finishLayerFocus(focus, layer.getLayers().map(marker => {
+        const { lat, lng } = marker.getLatLng();
+        return { lat, lon: lng };
+      }), 'No shower services are listed.');
+    } catch { showShowerError(focus); }
   }
 
   function loadStopNotices() {
@@ -303,7 +379,7 @@
   function searchProgress(kind, phase) {
     searchProgressState[kind] = progressText[phase] || '';
     const node = $('search-progress');
-    const text = searchProgressState.plan || searchProgressState.nearby;
+    const text = searchProgressState.plan || searchProgressState.layer || searchProgressState.nearby;
     if (node.textContent !== text) node.textContent = text;
     node.hidden = !text;
   }
@@ -1496,6 +1572,25 @@
   }
 
   const toiletHoursUnknown = toilet => toilet.hours === 'Hours not supplied';
+  const toiletMatchesSettings = toilet => !settings.openToiletsOnly || !toiletHoursUnknown(toilet);
+
+  async function fetchMapLayerArea(action, signal, focus, hasMatch) {
+    const view = map.getBounds();
+    const load = bounds => api(action, { bbox: bounds.toBBoxString() }, signal);
+    const data = await load(view);
+    if (!focus || focus !== layerFocus || hasMatch(data)) return data;
+    const wider = view.getCenter().toBounds(10000);
+    return view.contains(wider) ? data : load(wider.extend(view));
+  }
+
+  function validToilets(data) {
+    return data.stale ? [] : (data.toilets || []).filter(t => !t.listedClosed && /^\d+$/.test(String(t.id)) && Number.isFinite(t.lat) && Number.isFinite(t.lon));
+  }
+
+  function pinsInView(points) {
+    const bounds = map.getBounds();
+    return points.filter(point => bounds.contains([point.lat, point.lon]));
+  }
 
   function toiletPopup(toilet, metadata, details = false, unknown = toiletHoursUnknown(toilet)) {
     const popup = make('div', 'toilet-popup');
@@ -1531,7 +1626,7 @@
     if (!state.toiletLayers) state.toiletLayers = L.layerGroup().addTo(map);
     const zoom = map.getZoom(), groups = new Map(), retained = new Set();
     for (const toilet of state.toilets) {
-      if (settings.openToiletsOnly && toiletHoursUnknown(toilet)) continue;
+      if (!toiletMatchesSettings(toilet)) continue;
       const point = map.project([toilet.lat, toilet.lon], zoom);
       const key = zoom < 16 ? `cluster:${Math.floor(point.x / 55)}:${Math.floor(point.y / 55)}` : `location:${toilet.lat.toFixed(5)}:${toilet.lon.toFixed(5)}`;
       if (!groups.has(key)) groups.set(key, []); groups.get(key).push(toilet);
@@ -1550,7 +1645,7 @@
       if (!marker) {
         const label = clustered ? `${items.length} toilet locations · ${zoom < 16 ? 'zoom to view' : 'choose facility'}` : items[0].name;
         const title = unknownCount ? `${label} · ${clustered ? `${unknownCount} with hours unknown` : 'hours unknown'}` : label;
-        marker = L.marker([lat, lon], { icon: markerIcon, bubblingMouseEvents: false, zIndexOffset: 1200, title }).addTo(state.toiletLayers);
+        marker = L.marker([lat, lon], { icon: markerIcon, pane: 'toiletsPins', bubblingMouseEvents: false, zIndexOffset: 1200, title }).addTo(state.toiletLayers);
         marker.toiletSignature = signature;
         state.toiletMarkers.set(key, marker);
         if (clustered && zoom < 16) marker.on('click', () => { pauseMapFollowing(); map.fitBounds(L.latLngBounds(items.map(t => [t.lat, t.lon])).pad(.15), { padding: [55, 150], maxZoom: 18 }); });
@@ -1581,20 +1676,26 @@
     state.toiletMarkers.forEach((marker, key) => { if (!retained.has(key)) { state.toiletLayers.removeLayer(marker); state.toiletMarkers.delete(key); } });
   }
 
-  async function fetchToilets(announce = false) {
+  async function fetchToilets(focus = null) {
     if (!map || !state.toiletsEnabled || document.hidden) return;
+    if (!focus && layerFocus?.layer === 'toilets') return;
+    clearTimeout(state.toiletMoveTimer);
     if (state.toiletController) state.toiletController.abort();
     const controller = new AbortController(); state.toiletController = controller;
     const request = ++state.toiletRequest;
-    const b = map.getBounds();
     try {
-      const data = await api('toilets', { bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(',') }, controller.signal);
+      const data = await fetchMapLayerArea('toilets', controller.signal, focus,
+        data => data.stale || pinsInView(validToilets(data)).some(toiletMatchesSettings));
       if (!state.toiletsEnabled || request !== state.toiletRequest) return;
+      const toilets = validToilets(data);
+      const empty = settings.openToiletsOnly ? 'No toilets listed as open near this area.' : 'No public toilet pins found near this area.';
+      const focused = finishLayerFocus(focus, toilets.filter(toiletMatchesSettings), data.stale ? 'Toilet pins hidden · opening status unavailable' : empty);
       state.toiletMetadata = data;
-      state.toilets = data.stale ? [] : (data.toilets || []).filter(t => !t.listedClosed && /^\d+$/.test(String(t.id)) && Number.isFinite(t.lat) && Number.isFinite(t.lon));
+      state.toilets = pinsInView(toilets);
       renderToilets();
       const summary = updateToiletControl();
-      if (announce || data.stale) mapToast(data.stale ? 'Toilet pins hidden · opening status unavailable' : `${summary}${!settings.openToiletsOnly && state.toilets.some(toiletHoursUnknown) ? ' · Amber WC? pins indicate unknown hours' : ''}${data.limited ? ' · pan or zoom for more' : ''}`);
+      if (focused) mapToast(`${summary}${!settings.openToiletsOnly && state.toilets.some(toiletHoursUnknown) ? ' · Amber WC? pins indicate unknown hours' : ''}${data.limited ? ' · pan or zoom for more' : ''}`);
+      else if (!focus && data.stale) mapToast('Toilet pins hidden · opening status unavailable');
     } catch (error) {
       if (error.name === 'AbortError' || !state.toiletsEnabled || request !== state.toiletRequest) return;
       state.toilets = [];
@@ -1602,7 +1703,9 @@
       renderToilets();
       $('toilet-count').hidden = true;
       $('map-toilets').title = 'Public toilets · source unavailable';
-      mapToast('Toilet pins hidden · opening status unavailable', true, { label: 'Retry', run: () => fetchToilets(true) });
+      const errorMessage = 'Toilet pins hidden · opening status unavailable';
+      if (focus) finishLayerFocus(focus, [], errorMessage);
+      else mapToast(errorMessage, true, { label: 'Retry', run: () => fetchToilets(startLayerFocus('toilets')) });
     }
   }
 
@@ -1618,12 +1721,13 @@
     return summary;
   }
 
-  function toggleToilets(announce) {
-    state.toiletsEnabled = !state.toiletsEnabled;
+  function setToiletsVisible(visible, focus = null) {
+    state.toiletsEnabled = visible;
     $('map-toilets').setAttribute('aria-pressed', String(state.toiletsEnabled));
     $('map-toilets').setAttribute('aria-label', state.toiletsEnabled ? 'Hide public toilets' : 'Show public toilets');
-    if (state.toiletsEnabled) fetchToilets(announce);
+    if (visible) fetchToilets(focus);
     else {
+      cancelLayerFocus('toilets');
       state.toiletRequest++;
       state.toilets = [];
       state.toiletMetadata = null;
@@ -1663,7 +1767,7 @@
       if (clustered) symbol.append(make('span', 'phone-cluster-count', String(siteCount)));
       const marker = L.marker(center, {
         icon: L.divIcon({ html: symbol, className: clustered ? 'phone-cluster' : 'phone-marker', iconSize: [44, 44], iconAnchor: [22, 22] }),
-        zIndexOffset: 100, bubblingMouseEvents: false,
+        pane: 'phonesPins', zIndexOffset: 100, bubblingMouseEvents: false,
         title: clustered ? `${siteCount} phone locations · zoom to view` : items[0].name || 'Public phone'
       }).addTo(state.phoneLayers);
       const element = marker.getElement();
@@ -1694,14 +1798,19 @@
     });
   }
 
-  async function fetchPhones(announce = false) {
+  const validPhones = data => Array.isArray(data.phones)
+    ? data.phones.filter(phone => Number.isFinite(Number(phone.lat)) && Number.isFinite(Number(phone.lon))) : [];
+
+  async function fetchPhones(focus = null) {
     if (!state.phonesEnabled || !map) return;
+    if (!focus && layerFocus?.layer === 'phones') return;
+    clearTimeout(state.phonesMoveTimer);
     if (state.phonesController) state.phonesController.abort();
     state.phonesController = new AbortController();
     const request = ++state.phoneRequest;
-    const bounds = map.getBounds();
     try {
-      const data = await api('phones', { bbox: [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].join(',') }, state.phonesController.signal);
+      const data = await fetchMapLayerArea('phones', state.phonesController.signal, focus,
+        data => data.updatedAt === null || pinsInView(validPhones(data)).length > 0);
       if (!state.phonesEnabled || request !== state.phoneRequest) return;
       if (data.updatedAt === null) {
         state.phones = [];
@@ -1710,7 +1819,10 @@
         $('phone-count').hidden = true;
         throw new Error('No confirmed public phone data is available.');
       }
-      const phones = Array.isArray(data.phones) ? data.phones.filter(phone => Number.isFinite(Number(phone.lat)) && Number.isFinite(Number(phone.lon))) : [];
+      const locations = validPhones(data);
+      const empty = data.stale ? 'No saved phone locations found near this area.' : 'No mapped public phones found near this area.';
+      const focused = finishLayerFocus(focus, locations, empty);
+      const phones = pinsInView(locations);
       const source = String(data.source || 'Published payphone locations');
       $('phone-source-note').replaceChildren(phoneSourceLine(data), make('span', '', ' Coverage and current availability can vary.'));
       state.phones = phones;
@@ -1720,19 +1832,22 @@
       $('phone-count').textContent = phones.length > 99 ? '99+' : String(phones.length);
       $('map-phones').setAttribute('aria-label', `Hide public phones · ${phones.length} phone locations in this area`);
       $('map-phones').title = `${phones.length} phone locations · ${data.stale ? 'cached ' : ''}${source}`;
-      const physicalPhones = Number(data.totalPhones);
+      const physicalPhones = phones.length === locations.length ? Number(data.totalPhones) : 0;
       const total = Number.isInteger(physicalPhones) && physicalPhones > 0 ? ` · ${physicalPhones} ${physicalPhones === 1 ? 'phone' : 'phones'}` : '';
-      if (announce) mapToast(phones.length ? `${phones.length} phone ${phones.length === 1 ? 'location' : 'locations'}${total}${data.stale ? ' · cached' : ''}` : data.stale ? 'No locations in the saved phone data for this area.' : 'No mapped phone locations in this area.');
+      if (focused) mapToast(`${phones.length} phone ${phones.length === 1 ? 'location' : 'locations'}${total}${data.stale ? ' · cached' : ''}`);
     } catch (error) {
-      if (error.name !== 'AbortError' && state.phonesEnabled) mapToast('Public phones couldn’t load.', true, { label: 'Retry', run: () => fetchPhones(true) });
+      if (error.name === 'AbortError' || !state.phonesEnabled || request !== state.phoneRequest) return;
+      if (focus) finishLayerFocus(focus, [], 'Public phones couldn’t load.');
+      else mapToast('Public phones couldn’t load.', true, { label: 'Retry', run: () => fetchPhones(startLayerFocus('phones')) });
     }
   }
 
-  function togglePhones(announce) {
-    state.phonesEnabled = !state.phonesEnabled;
+  function setPhonesVisible(visible, focus = null) {
+    state.phonesEnabled = visible;
     $('map-phones').setAttribute('aria-pressed', String(state.phonesEnabled));
-    if (state.phonesEnabled) fetchPhones(announce);
+    if (visible) fetchPhones(focus);
     else {
+      cancelLayerFocus('phones');
       state.phoneRequest++;
       if (state.phonesController) state.phonesController.abort();
       state.phones = [];
@@ -3180,6 +3295,7 @@
       return;
     }
     map = L.map('map', { zoomControl: false, center: [state.origin.lat, state.origin.lon], zoom: STREET_ZOOM, minZoom: 9, maxZoom: 19, zoomAnimation: !reducedMotion, preferCanvas: true });
+    for (const [layer, order] of Object.entries(pinPaneOrder)) map.createPane(`${layer}Pins`).style.zIndex = order;
     if (isMobile()) {
       map.setView([state.origin.lat, state.origin.lon], STREET_ZOOM, { animate: false });
       map.panBy([0, Math.round(window.innerHeight * .25)], { animate: false });
@@ -3230,9 +3346,10 @@
         fetchApproach();
       }
       scheduleStationBrowse();
-      if (state.toiletsEnabled) { clearTimeout(state.toiletMoveTimer); state.toiletMoveTimer = setTimeout(() => fetchToilets(false), 450); }
-      if (state.phonesEnabled) { clearTimeout(state.phonesMoveTimer); state.phonesMoveTimer = setTimeout(() => fetchPhones(false), 450); }
+      if (state.toiletsEnabled && movingToLayer !== 'toilets') { clearTimeout(state.toiletMoveTimer); state.toiletMoveTimer = setTimeout(fetchToilets, 450); }
+      if (state.phonesEnabled && movingToLayer !== 'phones') { clearTimeout(state.phonesMoveTimer); state.phonesMoveTimer = setTimeout(fetchPhones, 450); }
     });
+    map.on('movestart', () => cancelLayerFocus());
     map.on('dragstart', pauseMapFollowing);
     map.on('zoomstart', () => { state.zooming = true; if (!state.programmaticView) pauseMapFollowing(); });
     map.on('zoomend', () => {
@@ -3364,8 +3481,14 @@
     }));
     $('use-location').addEventListener('click', locate);
     $('map-locate').addEventListener('click', locate);
-    $('map-phones').addEventListener('click', () => togglePhones(true));
-    $('map-toilets').addEventListener('click', () => toggleToilets(true));
+    $('map-phones').addEventListener('click', () => {
+      const focus = focusLayerShortcut('phones', state.phonesEnabled, state.phoneLayers);
+      setPhonesVisible(Boolean(focus), focus);
+    });
+    $('map-toilets').addEventListener('click', () => {
+      const focus = focusLayerShortcut('toilets', state.toiletsEnabled, state.toiletLayers);
+      setToiletsVisible(Boolean(focus), focus);
+    });
     initSettings();
     $('station-browse-toggle').addEventListener('click', () => {
       const station = state.stationBrowseCandidate;
@@ -3442,6 +3565,9 @@
 
   window.Nextstop = {
     getMap: () => map,
+    focusLayerShortcut,
+    finishLayerFocus,
+    cancelLayerFocus,
     requestPlan: (params, signal, onProgress) => api('plan', params, signal, phase => {
       if (progressText[phase]) onProgress(progressText[phase]);
     }),

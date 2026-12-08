@@ -26,7 +26,12 @@ try {
       { id: '123', name: 'Open toilet', lat: -31.9505, lon: 115.8586, hours: '24 hours', sourceUrl: 'https://toiletmap.gov.au/facility/123' },
       { id: '124', name: 'Unknown hours toilet', lat: -31.9494, lon: 115.8596, hours: 'Hours not supplied', sourceUrl: 'https://toiletmap.gov.au/facility/124' }
     ];
-    let backupCalls = 0;
+    let backupCalls = 0, phoneCalls = 0, toiletCalls = 0, onlyUnknownToilets = false;
+    const phone = { id: 'p1', name: 'Fixture phone', lat: -31.9505, lon: 115.8587, phoneCount: 1 };
+    const visiblePin = selector => page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(pin => {
+      const { x, y, width, height } = pin.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(selector) === pin;
+    }), selector);
     if (width === 1366) await page.addInitScript(() => {
       if (!localStorage.getItem('nextstop-settings-v1')) localStorage.setItem('nextstop-settings-v1', JSON.stringify({ unknownToilets: true }));
     });
@@ -35,6 +40,7 @@ try {
       { stop: from.id, routes: ['503'], starts: '2025-01-01T00:00:00+08:00', ends: '2025-12-31T00:00:00+08:00', directions: 'Expired notice.', source: '20000' },
       { stop: from.id, routes: ['30'], starts: '2026-01-01T00:00:00+08:00', ends: '2099-01-01T00:00:00+08:00', directions: 'Different route.', source: '26388' }
     ] }));
+    await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>' }));
     await page.route('**/api.php*', route => {
       const query = new URL(route.request().url()).searchParams;
       const action = query.get('action');
@@ -43,13 +49,19 @@ try {
         assert.equal(query.get('to'), to.id);
         backupCalls++;
       }
+      const withinBounds = point => {
+        const [west, south, east, north] = query.get('bbox').split(',').map(Number);
+        return point.lat >= south && point.lat <= north && point.lon >= west && point.lon <= east;
+      };
+      if (action === 'phones') phoneCalls++;
+      if (action === 'toilets') toiletCalls++;
       const data = {
         status: { mode: 'timetable', routeRevision: 'settings-fixture' },
         routes: { revision: 'settings-fixture', lines: [] },
         vehicles: { vehicles: [], stops: [], lines: [], generatedAt: new Date().toISOString() },
         pois: { schemaVersion: 1, places: [] },
-        toilets: { toilets, updatedAt: new Date().toISOString(), stale: false },
-        phones: { phones: [{ id: 'p1', name: 'Fixture phone', lat: -31.9505, lon: 115.8587, phoneCount: 1 }], updatedAt: new Date().toISOString(), source: 'Telstra' },
+        toilets: { toilets: action === 'toilets' ? (onlyUnknownToilets ? toilets.slice(1) : toilets).filter(withinBounds) : [], updatedAt: new Date().toISOString(), stale: false },
+        phones: { phones: action === 'phones' && withinBounds(phone) ? [phone] : [], updatedAt: new Date().toISOString(), source: 'Telstra' },
         plan: { mode: 'timetable', journeys: [journey] },
         'later-departure': { checked: true, departure: later, tripId: 'later-trip' }
       };
@@ -94,6 +106,10 @@ try {
     ]) {
       const shortcut = page.locator(`#${id}`);
       await shortcut.click();
+      if (await shortcut.getAttribute('aria-pressed') === 'true') {
+        await visiblePin(markers);
+        await shortcut.click();
+      }
       assert.ok(await shortcut.isVisible());
       assert.equal(await shortcut.getAttribute('aria-pressed'), 'false');
       assert.equal(await page.locator(markers).count(), 0);
@@ -150,9 +166,43 @@ try {
     await setting('backup').uncheck();
     await setting('boardingTips').uncheck();
     assert.equal(await service.locator('.rider-note').count(), 0);
+    await setting('showers').check();
+    await setting('phones').check();
     await dialog.getByRole('button', { name: 'Close settings' }).click();
+
+    const jump = (lat, lon, zoom) => page.evaluate(([lat, lon, zoom]) => Nextstop.getMap().setView([lat, lon], zoom, { animate: false }), [lat, lon, zoom]);
+    await jump(-32.45, 115.85, 12);
+    await page.locator('#map-showers').click();
+    await visiblePin('.shower-marker');
+    assert.ok(await page.evaluate(() => Nextstop.getMap().getZoom() >= 16));
+    await page.locator('#map-showers').click();
+    assert.equal(await page.locator('.shower-marker').count(), 0);
+
+    await jump(-31.95, 115.83, 17);
+    const beforePhones = phoneCalls;
+    await page.locator('#map-phones').click();
+    await visiblePin('.phone-marker');
+    assert.equal(phoneCalls - beforePhones, 2, 'an empty phone viewport widens the lookup once');
+    await page.locator('#map-phones').click();
+    assert.equal(await page.locator('.phone-marker').count(), 0);
+
+    await jump(-31.95, 115.83, 17);
+    const beforeToilets = toiletCalls;
+    await page.locator('#map-toilets').click();
+    await visiblePin('.toilet-marker');
+    assert.equal(toiletCalls - beforeToilets, 2, 'an empty toilet viewport widens within the open-only filter');
+    assert.equal(await page.locator('.toilet-marker.toilet-unknown').count(), 0);
+    await page.locator('#map-toilets').click();
+    onlyUnknownToilets = true;
+    const beforeEmpty = await page.evaluate(() => Nextstop.getMap().getCenter().toString());
+    await page.locator('#map-toilets').click();
+    const empty = page.locator('#map-toast').getByText('No toilets listed as open near this area.', { exact: true });
+    await empty.waitFor({ state: 'visible' });
+    assert.equal(await page.locator('.toilet-marker,.toilet-cluster').count(), 0);
+    assert.equal(await page.evaluate(() => Nextstop.getMap().getCenter().toString()), beforeEmpty);
+    await empty.waitFor({ state: 'hidden', timeout: 5500 });
     assert.deepEqual(errors, []);
-    console.log(`PASS: ${width}px settings persistence, layer sync, scoped notices and journey aids`);
+    console.log(`PASS: ${width}px settings, journey aids, shortcut focus and temporary no-match feedback`);
     await context.close();
   }
 } finally {

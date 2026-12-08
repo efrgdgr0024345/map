@@ -52,6 +52,7 @@ try{for(const width of [320,390,1366]){
  check(await page.locator('.toilet-marker').count()===2,`${width}px a successful refresh restores open and unknown facilities`);
  mode='fail';await page.evaluate(()=>__toiletTest.fetchToilets());
  check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px failed refresh removes all pins`);
+ mode='normal';await page.evaluate(()=>__toiletTest.fetchToilets());
  await page.locator('#map-toilets').click();check(await page.locator('.toilet-marker,.toilet-cluster').count()===0&&await page.locator('#map-toilets').isVisible(),`${width}px shortcut removes pins and stays on the toolbar`);
  mode='slow';await page.locator('#map-toilets').click();await page.locator('#map-toilets').click();await page.waitForTimeout(400);
  check(await page.locator('.toilet-marker,.toilet-cluster').count()===0,`${width}px a delayed result cannot restore a disabled layer`);

@@ -34,14 +34,15 @@
   const paths={park:'M12 3 5 12h4l-3 5h5v4m2-4h5l-3-5h4L12 3',shopping:'M5 8h14l1 13H4L5 8Zm3 0V6a4 4 0 0 1 8 0v2',museum:'M3 8 12 3l9 5H3Zm2 3v7m5-7v7m4-7v7m5-7v7M3 21h18',beach:'M3 11a9 9 0 0 1 18 0H3Zm9 0v9m-4 0h8M12 3V1',venue:'M5 5h14v14H5Zm4 0v14m6-14v14M5 10h14M5 14h14'};
   path.setAttribute('d',paths[p.category]||'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0ZM12 7v6m-3-3h6');svg.append(path);body.append(svg);return L.divIcon({html:body,className:'poi-marker',iconSize:[26,30],iconAnchor:[13,28],popupAnchor:[0,-25]});
  }
+ function displayedPlaces(){return (catalog?.places||[]).filter(p=>p.display?.enabled!==false&&Number.isFinite(p.lat)&&Number.isFinite(p.lon))}
  function render(){
   if(popupOpen&&enabled)return;layer.clearLayers();if(!enabled||!catalog)return;
   const bounds=map.getBounds().pad(.1),groups=new Map(),zoom=map.getZoom();
-  catalog.places.filter(p=>p.display?.enabled!==false&&bounds.contains([p.lat,p.lon])).sort((a,b)=>(a.display?.priority||100)-(b.display?.priority||100)).forEach(p=>{const pixel=map.project([p.lat,p.lon],zoom);const key=zoom<15?`${Math.floor(pixel.x/65)}:${Math.floor(pixel.y/65)}`:p.id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)});
+  displayedPlaces().filter(p=>bounds.contains([p.lat,p.lon])).sort((a,b)=>(a.display?.priority||100)-(b.display?.priority||100)).forEach(p=>{const pixel=map.project([p.lat,p.lon],zoom);const key=zoom<15?`${Math.floor(pixel.x/65)}:${Math.floor(pixel.y/65)}`:p.id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)});
   groups.forEach(items=>{
-   if(items.length===1){const p=items[0],marker=L.marker([p.lat,p.lon],{icon:icon(p),title:`${p.name} · Perth place`,zIndexOffset:180,bubblingMouseEvents:false});marker.bindTooltip(p.name,{direction:'top',offset:[0,-25]});marker.bindPopup(()=>popup(p),{maxWidth:310,minWidth:230,className:'poi-popup-container'});marker.addTo(layer);return}
+   if(items.length===1){const p=items[0],marker=L.marker([p.lat,p.lon],{icon:icon(p),pane:'placesPins',title:`${p.name} · Perth place`,zIndexOffset:180,bubblingMouseEvents:false});marker.bindTooltip(p.name,{direction:'top',offset:[0,-25]});marker.bindPopup(()=>popup(p),{maxWidth:310,minWidth:230,className:'poi-popup-container'});marker.addTo(layer);return}
    const lat=items.reduce((n,p)=>n+p.lat,0)/items.length,lon=items.reduce((n,p)=>n+p.lon,0)/items.length;
-   const body=make('span','poi-cluster-count',String(items.length)),marker=L.marker([lat,lon],{icon:L.divIcon({html:body,className:'poi-cluster',iconSize:[34,34],iconAnchor:[17,17]}),title:`${items.length} Perth places`,bubblingMouseEvents:false,zIndexOffset:180});
+   const body=make('span','poi-cluster-count',String(items.length)),marker=L.marker([lat,lon],{icon:L.divIcon({html:body,className:'poi-cluster',iconSize:[34,34],iconAnchor:[17,17]}),pane:'placesPins',title:`${items.length} Perth places`,bubblingMouseEvents:false,zIndexOffset:180});
    marker.on('click',()=>map.fitBounds(L.latLngBounds(items.map(p=>[p.lat,p.lon])),{padding:[70,120],maxZoom:16}));marker.addTo(layer);
   });
  }
@@ -49,9 +50,14 @@
  function setEnabled(value){
   enabled=value;toggle.setAttribute('aria-pressed',String(enabled));
   toggle.setAttribute('aria-label',`${enabled?'Hide':'Show'} Perth places`);
-  map.closePopup();render();if(enabled&&(!catalog||Date.now()-loadedAt>300000))load();
+  if(!enabled)window.Nextstop.cancelLayerFocus('places');
+  map.closePopup();render();if(enabled&&(!catalog||Date.now()-loadedAt>300000))return load();
  }
- toggle.addEventListener('click',()=>setEnabled(!enabled));
+ toggle.addEventListener('click',async()=>{
+  const focus=window.Nextstop.focusLayerShortcut('places',enabled,layer),visible=Boolean(focus);
+  await setEnabled(visible);
+  if(visible&&enabled)window.Nextstop.finishLayerFocus(focus,displayedPlaces(),catalog?'No Perth places are listed.':'Perth places couldn’t load.');
+ });
  map.on('popupopen',()=>popupOpen=true);map.on('popupclose',()=>{popupOpen=false;render()});map.on('moveend',render);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-loadedAt>300000)load()});
  window.NextstopPois={reload:load,setEnabled};setEnabled(enabled);
 })();
