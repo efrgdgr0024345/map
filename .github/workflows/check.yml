@@ -58,10 +58,13 @@ jobs:
       - run: node --check tests/browser-arrival-colours.mjs
       - run: node --check tests/browser-trip-restore.mjs
       - run: node --check tests/browser-search-modes.mjs
+      - run: node --check tests/browser-route-logic.mjs
       - run: node --check tests/browser-map-only.mjs
       - run: node --check tests/browser-nearby-bus.mjs
       - run: node --check tests/browser-nearby-onboard.mjs
       - run: node --check assets/app.js
+      - run: node --check assets/routelogic.js
+      - run: node --check assets/search-stream.js
       - run: node --check assets/planner.js
       - run: node --check assets/pois.js
       - run: node --check tests/browser-pois.mjs
@@ -112,4 +115,5 @@ jobs:
       - run: node tests/browser-arrival-colours.mjs
       - run: node tests/browser-trip-restore.mjs
       - run: node tests/browser-search-modes.mjs
+      - run: node tests/browser-route-logic.mjs
       - run: node tests/browser-day-planner.mjs

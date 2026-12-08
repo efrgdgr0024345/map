@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__).'/bootstrap.php';
 use App\Transit;
 use App\StreetJourneys;
+use App\RouteTrace;
 $path=sys_get_temp_dir().'/nextstop-arrival-'.bin2hex(random_bytes(6)).'.sqlite';$checks=0;
 function abCheck(bool $value,string $label):void{global $checks;if(!$value)throw new RuntimeException('FAIL: '.$label);$checks++;echo 'PASS: '.$label.PHP_EOL;}
 try{
@@ -95,6 +96,16 @@ try{
  abCheck($board($planner->plan($local,$beyond,$now))==='Next','shorter boarding walk survives the same service and onward transfer');
  $next=['id'=>'Next','lat'=>-32.15,'lon'=>115.721];
  abCheck($board($planner->plan($local,$link,$now,[App\Geo::walkingKey($local,$next)=>1000]))==='First','a closer stop with a verified walk that misses the bus is skipped');
+ $traceEvents=[];
+ $trace=new RouteTrace(static function(array $event)use(&$traceEvents):void{$traceEvents[]=$event;});
+ $fixedClock=static fn():float=>0.0;
+ $unobserved=StreetJourneys::plan(new Transit($path),$local,$beyond,$now,$router,$fixedClock);
+ $observed=StreetJourneys::plan(new Transit($path),$local,$beyond,$now,$router,$fixedClock,trace:$trace);
+ $traceOf=static fn(string $type):array=>array_values(array_filter($traceEvents,static fn($event)=>$event['type']===$type));
+ abCheck($observed===$unobserved&&$board($observed)==='Next','live observations preserve the real result and its boarding stop');
+ abCheck(array_column($traceEvents,'sequence')===range(1,count($traceEvents))&&$traceOf('stops')&&$traceOf('scan-count'),'trace reports stop and connection scans in execution order');
+ $passed=$traceOf('walk-result'); $selection=$traceOf('selection')[0];
+ abCheck($selection['chosen']===RouteTrace::candidateId($observed['journeys'][0])&&in_array($passed[0]['id'],$selection['walkIds'],true),'selection identifies the actual journey and its verified walks');
  $addRide('later-through','Next','Link',3600,4000);
  $addRide('later-onward','Link','Beyond',4300,4900);
  $day=date('Ymd',$now);

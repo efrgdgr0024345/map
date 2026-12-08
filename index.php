@@ -22,6 +22,7 @@ function assetUrl(string $path): string
   <link rel="stylesheet" href="<?= assetUrl('assets/planner.css') ?>">
   <link rel="stylesheet" href="<?= assetUrl('assets/pois.css') ?>">
   <script src="assets/vendor/leaflet/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" defer></script>
+  <script src="<?= assetUrl('assets/search-stream.js') ?>" defer></script>
   <script src="<?= assetUrl('assets/app.js') ?>" data-station-catalog="<?= assetUrl('assets/station-maps/manifest.json') ?>" data-stop-notices="<?= assetUrl('assets/stop-notices.json') ?>" data-showers="<?= assetUrl('assets/shower-services.json') ?>" defer></script>
   <script src="<?= assetUrl('assets/pois.js') ?>" defer></script>
   <script src="<?= assetUrl('assets/planner.js') ?>" defer></script>
@@ -106,7 +107,7 @@ function assetUrl(string $path): string
       <button type="button" id="network-toggle" class="network-toggle" aria-pressed="false"><span class="toggle-track"><span></span></span><span>Show the whole network</span></button>
     </div>
 
-    <div class="panel-footer"><details class="about-details"><summary>About &amp; data sources</summary><p class="timetable-attribution"><span class="data-source-label">Data source</span>Timetable data available free of charge from <a href="https://www.transperth.wa.gov.au/About/Spatial-Data-Access" target="_blank" rel="noopener" aria-label="Transperth timetable data source website">www.transperth.wa.gov.au</a></p><p class="about-note">Vehicle positions follow the timetable, rather than live GPS.</p><p id="phone-source-note" class="about-note">Mapped phone locations show their published source. Coverage and current availability can vary.</p></details></div>
+    <div class="panel-footer"><details class="about-details"><summary>About &amp; data sources</summary><p class="timetable-attribution"><span class="data-source-label">Data source</span>Timetable data available free of charge from <a href="https://www.transperth.wa.gov.au/About/Spatial-Data-Access" target="_blank" rel="noopener" aria-label="Transperth timetable data source website">www.transperth.wa.gov.au</a></p><p class="about-note">Vehicle positions follow the timetable, rather than live GPS.</p><p class="about-note"><a href="routelogic.php">Watch the route planner work</a></p><p id="phone-source-note" class="about-note">Mapped phone locations show their published source. Coverage and current availability can vary.</p></details></div>
   </main>
 
   <div class="map-hint" id="map-hint" hidden><span id="map-hint-text">Tap the map to choose your destination</span><button type="button" id="use-map-center" class="map-center-button">Use map centre</button><button type="button" id="cancel-map-pick" aria-label="Cancel map selection">×</button></div>

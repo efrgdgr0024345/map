@@ -21,18 +21,19 @@ final class WalkingRouter
      * Endpoints with trusted server-supplied GTFS IDs may use the public-stop
      * cache. GPS/address/map endpoints have no IDs and remain request-local.
      */
-    public static function route(array $from, array $to, int $timeoutSeconds = 6): array
+    public static function route(array $from, array $to, int $timeoutSeconds = 6, ?callable $observe = null): array
     {
         $a = self::point($from); $b = self::point($to);
         if (Geo::distance($a, $b) < 0.1) {
             throw new RuntimeException('These walking endpoints are the same location. No street route is needed.');
         }
         $key = hash('sha256', self::ENDPOINT . json_encode([$a, $b], JSON_THROW_ON_ERROR));
-        if (isset(self::$memo[$key])) { return self::$memo[$key]; }
+        if (isset(self::$memo[$key])) { if ($observe) $observe('request-cache'); return self::$memo[$key]; }
         $publicStops = self::publicStops($from, $to);
         $directory = self::directory();
         $cache = $directory . '/route-' . $key . '.php';
         if ($publicStops && ($cached = self::readCache($cache, $a, $b)) !== null) {
+            if ($observe) $observe('public-stop-cache');
             return self::remember($key, $cached);
         }
         $lock = null;
@@ -49,10 +50,14 @@ final class WalkingRouter
         try {
             // Recheck after acquiring the shared public-route cache lock.
             if ($publicStops && ($cached = self::readCache($cache, $a, $b)) !== null) {
+                if ($observe) $observe('public-stop-cache');
                 return self::remember($key, $cached);
             }
+            if ($observe) $observe('provider-queue');
             self::pace($directory);
+            if ($observe) $observe('provider-request');
             $json = self::download($a, $b, max(1, min(6, $timeoutSeconds)));
+            if ($observe) $observe('provider-verify');
             $result = self::parseResponse($json, $a, $b);
             if ($publicStops) { self::writeCache($cache, $json); }
             return self::remember($key, $result);

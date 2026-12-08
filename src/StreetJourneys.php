@@ -19,9 +19,10 @@ final class StreetJourneys
      * The injected provider/monotonic clock are local dependencies, never HTTP inputs.
      * Street paths containing personal endpoints are memoized only in this request.
      */
-    public static function plan(object $service, array $from, array $to, int $now, ?callable $router = null, ?callable $clock = null, ?int $arriveBy = null, int $startDelaySeconds = 0, ?callable $progress = null, ?array $boarding = null): array
+    public static function plan(object $service, array $from, array $to, int $now, ?callable $router = null, ?callable $clock = null, ?int $arriveBy = null, int $startDelaySeconds = 0, ?callable $progress = null, ?array $boarding = null, ?RouteTrace $trace = null): array
     {
         if ($service instanceof Demo) {
+            $trace?->emit('demo');
             $response=$service->plan($from,$to,$now);
             $response['walkRouting']='demo';
             foreach ($response['journeys'] as &$journey) {
@@ -30,7 +31,6 @@ final class StreetJourneys
             unset($journey);
             return $response;
         }
-        $router ??= static fn(array $a,array $b): array => WalkingRouter::route($a,$b);
         $clock ??= static fn(): float => hrtime(true)/1_000_000_000;
         $started=(float)$clock(); $lookups=0; $routingSeconds=0.0; $lastPlanSeconds=0.0;
         $paths=[]; $durations=[]; $failed=[]; $issues=[]; $pool=[];
@@ -38,21 +38,25 @@ final class StreetJourneys
         $limited=false; $providerFailed=false; $wide=false;
         for ($round=0;$round<self::MAX_ROUNDS;$round++) {
             $remaining=self::MAX_SECONDS-((float)$clock()-$started);
-            if ($remaining<=0 || ($round>0 && $remaining<max(1.0,$lastPlanSeconds))) { $limited=true; break; }
+            if ($remaining<=0 || ($round>0 && $remaining<max(1.0,$lastPlanSeconds))) {
+                $limited=true; $trace?->emit('budget',['phase'=>'planning']); break;
+            }
+            $trace?->round($round+1,$wide);
             $planningNow=$now+max(0,(int)floor((float)$clock()-$started)-max(0,$startDelaySeconds));
             $planStarted=(float)$clock();
             if ($service instanceof Transit) {
                 $response=$arriveBy!==null
-                    ? $service->planArrivingBy($from,$to,$planningNow,$arriveBy,$durations,$wide,$progress,$boarding)
-                    : $service->plan($from,$to,$planningNow,$durations,$wide,$progress,$boarding);
+                    ? $service->planArrivingBy($from,$to,$planningNow,$arriveBy,$durations,$wide,$progress,$boarding,$trace)
+                    : $service->plan($from,$to,$planningNow,$durations,$wide,$progress,$boarding,$trace);
                 $wide=$wide || !empty($response['searchedWider']);
             } else { $response=$service->plan($from,$to,$planningNow,$durations); }
             $lastPlanSeconds=max(0.0,(float)$clock()-$planStarted);
             $candidates=array_slice(is_array($response['journeys'] ?? null) ? $response['journeys'] : [],0,2);
-            if (!$candidates) { break; }
+            if (!$candidates) { $trace?->emit('no-candidates'); break; }
             foreach ($candidates as $journey) { $pool[self::candidateKey($journey)]=$journey; }
             $added=0; $changed=false;
             foreach ($candidates as $journey) {
+                $trace?->candidate('candidate',$journey);
                 $legs=$journey['legs'] ?? [];
                 // Check access at both ends before intermediate transfer walks.
                 if (count($legs)>2) {
@@ -60,27 +64,36 @@ final class StreetJourneys
                     array_splice($legs,1,0,[$last]);
                 }
                 foreach ($legs as $leg) {
-                    if (($leg['mode'] ?? '')!=='walk' || self::zeroWalk($leg)) { continue; }
+                    if (($leg['mode'] ?? '')!=='walk') { continue; }
+                    if (self::zeroWalk($leg)) { $trace?->emit('skip-same-stop',['point'=>$leg['from']]); continue; }
                     $key=Geo::walkingKey($leg['from'],$leg['to']);
-                    if (isset($paths[$key]) || isset($failed[$key])) { continue; }
+                    $observed=$trace ? ['id'=>RouteTrace::walkId($leg),'from'=>$leg['from'],'to'=>$leg['to']] : [];
+                    if (isset($paths[$key]) || isset($failed[$key])) {
+                        $trace?->emit('walk-reused',$observed+['failed'=>isset($failed[$key])]); continue;
+                    }
                     $remaining=self::MAX_SECONDS-((float)$clock()-$started);
                     if ($lookups>=self::MAX_LOOKUPS || $remaining<self::ROUTER_TIMEOUT_SECONDS
                         || self::MAX_ROUTING_SECONDS-$routingSeconds<self::ROUTER_TIMEOUT_SECONDS) {
-                        $limited=true; continue;
+                        $limited=true; $trace?->emit('walk-skipped',$observed); continue;
                     }
                     $lookups++;
                     $lookupStarted=(float)$clock();
                     if ($progress) { $progress('walking'); }
+                    $trace?->emit('walk-start',$observed+['attempt'=>$lookups]);
                     try {
-                        $path=$router($leg['from'],$leg['to']);
+                        $observe=$trace ? static fn(string $stage)=>$trace->emit('walk-provider',$observed+['stage'=>$stage]) : null;
+                        $path=$router ? $router($leg['from'],$leg['to']) : WalkingRouter::route($leg['from'],$leg['to'],(int)self::ROUTER_TIMEOUT_SECONDS,$observe);
                         if (!self::validPath($path)) { throw new \RuntimeException('The walking service did not return a usable pedestrian route.'); }
                         $path['duration']=(int)ceil((float)$path['duration']);
                         $path['distance']=(float)$path['distance'];
                         $paths[$key]=$path; $durations[$key]=$path['duration']; $added++;
                         $changed=$changed || $path['duration']!==strtotime((string)$leg['arrival'])-strtotime((string)$leg['departure']);
+                        if ($trace) $trace->emit('walk-result',$observed+['duration'=>$path['duration'],'distance'=>$path['distance'],
+                            'geometry'=>RouteTrace::line($path['geometry']),'accessConnectors'=>$path['accessConnectors'] ?? [],'accessOnly'=>!empty($path['accessOnly'])]);
                     } catch (\Throwable $error) {
                         // Do not persist personal coordinates, provider bodies, or raw errors.
                         $failed[$key]=true; $providerFailed=true;
+                        $trace?->emit('walk-failed',$observed+['reason'=>$error instanceof WalkingRouteException ? $error->reason : 'unavailable']);
                         if ($service instanceof Transit && $error instanceof WalkingRouteException) { $durations[$key]=null; }
                         if ($error instanceof WalkingRouteException) {
                             $point=$error->endpoint===0 ? $leg['from'] : ($error->endpoint===1 ? $leg['to'] : null);
@@ -105,26 +118,35 @@ final class StreetJourneys
                 if (!$checked || ($checked['transfers'] ?? 0)>0 || ($checked['walkMinutes'] ?? 0)>=12
                     || ($arriveBy!==null && strtotime($checked['arrival'])>$arriveBy)) {
                     $wide=true;
+                    $trace?->emit('retry',['reason'=>'widen']);
                     continue;
                 }
             }
-            if ($added===0) { break; }
+            if ($added===0) { $trace?->emit('refinement-finished',['reason'=>'no-new-walks']); break; }
             if (!$changed) {
                 // No corrected duration requires another metro-wide scan
                 // while an already verified boarding remains valid.
                 $readyNow=$now+max(0,(int)floor((float)$clock()-$started)-max(0,$startDelaySeconds));
                 foreach ($candidates as $candidate) {
                     $finished=self::finish($candidate,$paths,$arriveBy===null ? $readyNow : max($readyNow,strtotime($candidate['departure'])),$service);
-                    if ($finished!==null && ($arriveBy===null || strtotime($finished['arrival'])<=$arriveBy)) { break 2; }
+                    if ($finished!==null && ($arriveBy===null || strtotime($finished['arrival'])<=$arriveBy)) {
+                        $trace?->emit('refinement-finished',['reason'=>'unchanged']); break 2;
+                    }
                 }
             }
+            if ($round+1<self::MAX_ROUNDS) $trace?->emit('retry',['reason'=>'verified-walks']);
         }
         if ($progress) { $progress('finalising'); }
+        $trace?->emit('verify-start',['candidates'=>count($pool)]);
         $verified=[];$preferenceRejected=false;
         $readyNow=$now+max(0,(int)floor((float)$clock()-$started)-max(0,$startDelaySeconds));
         foreach ($pool as $journey) {
-            $ready=self::finish($journey,$paths,$arriveBy===null ? $readyNow : max($readyNow,strtotime($journey['departure'])),$service);
-            if($ready!==null && $service instanceof Transit && !$service->permitsJourney($ready)){$preferenceRejected=true;continue;}
+            $id=$trace ? RouteTrace::candidateId($journey) : '';
+            $reject=$trace ? static fn(string $reason,array $details=[])=>$trace->emit('candidate-rejected',['id'=>$id,'reason'=>$reason]+$details) : null;
+            $ready=self::finish($journey,$paths,$arriveBy===null ? $readyNow : max($readyNow,strtotime($journey['departure'])),$service,$reject);
+            if($ready!==null && $service instanceof Transit && !$service->permitsJourney($ready)){
+                $preferenceRejected=true; if($reject) $reject('preferences'); continue;
+            }
             if ($boarding && !empty($ready['leaveAt'])) {
                 $shift=strtotime($ready['leaveAt'])-strtotime($ready['departure']);
                 foreach ($ready['legs'] as &$leg) {
@@ -136,7 +158,10 @@ final class StreetJourneys
                 $ready['departure']=$ready['leaveAt'];
                 $ready['duration']-=$shift;
             }
-            if ($ready!==null && ($arriveBy===null || strtotime($ready['arrival'])<=$arriveBy)) { $verified[self::candidateKey($ready)]=$ready; }
+            if ($ready!==null && ($arriveBy===null || strtotime($ready['arrival'])<=$arriveBy)) {
+                $verified[self::candidateKey($ready)]=$ready;
+                $trace?->emit('candidate-verified',['id'=>$id,'arrival'=>$ready['arrival']]);
+            } elseif ($ready!==null && $reject) { $reject('deadline',['arrival'=>$ready['arrival']]); }
         }
         $verified=array_values($verified);
         usort($verified,$arriveBy!==null
@@ -153,6 +178,9 @@ final class StreetJourneys
             }
         }
         $response['journeys']=array_slice($verified,0,2);
+        if ($trace) $trace->emit('selection',['chosen'=>isset($verified[0]) ? RouteTrace::candidateId($verified[0]) : null,
+            'alternate'=>isset($verified[1]) ? RouteTrace::candidateId($verified[1]) : null,'verified'=>count($verified),'walkLookups'=>$lookups,
+            'walkIds'=>array_values(array_map([RouteTrace::class,'walkId'],array_filter($verified[0]['legs'] ?? [],static fn($leg)=>$leg['mode']==='walk')))]);
         $response['walkRouting']=$verified ? 'street' : 'unavailable';
         if ($verified) {
             $response['message']='';
@@ -213,14 +241,17 @@ final class StreetJourneys
     }
 
     /** Re-clock walks and reject any missed boarding, including a missed transfer. */
-    private static function finish(array $journey,array $paths,int $now,object $service): ?array
+    private static function finish(array $journey,array $paths,int $now,object $service,?callable $reject=null): ?array
     {
         $legs=[]; $cursor=$now; $walkSeconds=0; $initialWalk=0; $boardings=0; $firstBoarding=null; $previousRide=null;
         foreach ($journey['legs'] ?? [] as $leg) {
             if (($leg['mode'] ?? '')==='walk') {
                 if (self::zeroWalk($leg)) { continue; }
                 $key=Geo::walkingKey($leg['from'],$leg['to']);
-                if (!isset($paths[$key])) { return null; }
+                if (!isset($paths[$key])) {
+                    if ($reject) $reject('unverified-walk',['walkId'=>RouteTrace::walkId($leg),'point'=>$leg['to']]);
+                    return null;
+                }
                 $path=$paths[$key]; $duration=(int)$path['duration'];
                 $leg['departure']=date(DATE_ATOM,$cursor); $cursor+=$duration;
                 $leg['arrival']=date(DATE_ATOM,$cursor);
@@ -235,17 +266,19 @@ final class StreetJourneys
             }
             $departure=strtotime((string)($leg['departure'] ?? ''));
             $arrival=strtotime((string)($leg['arrival'] ?? ''));
-            if ($departure===false || $arrival===false || $arrival<$departure) { return null; }
+            if ($departure===false || $arrival===false || $arrival<$departure) { if ($reject) $reject('timetable'); return null; }
             $buffer=$boardings>0 || $initialWalk>0 ? self::BOARDING_BUFFER : 0;
             $readyAt=$cursor+$buffer;
             if ($previousRide!==null) {
-                if (isset($leg['transferType']) && !in_array((int)$leg['transferType'],[0,1,2],true)) { return null; }
+                if (isset($leg['transferType']) && !in_array((int)$leg['transferType'],[0,1,2],true)) {
+                    if ($reject) $reject('transfer-rule',['point'=>$leg['from']]); return null;
+                }
                 $minimum=max(0,(int)($leg['transferMinimumSeconds'] ?? 0));
                 if ($service instanceof Transit) {
                     $rule=$service->transferRule((string)($previousRide['to']['id'] ?? ''),(string)($leg['from']['id'] ?? ''),[
                         'fromTripId'=>$previousRide['tripId'] ?? '', 'fromRouteId'=>$previousRide['routeId'] ?? '',
                         'toTripId'=>$leg['tripId'] ?? '', 'toRouteId'=>$leg['routeId'] ?? '']);
-                    if (!$rule['allowed']) { return null; }
+                    if (!$rule['allowed']) { if ($reject) $reject('transfer-rule',['point'=>$leg['from']]); return null; }
                     $minimum=$rule['minimumSeconds'];
                     if ($rule['matched']) {
                         $leg['transferMinimumSeconds']=$minimum; $leg['transferType']=$rule['type'];
@@ -254,11 +287,15 @@ final class StreetJourneys
                 }
                 $readyAt=max($readyAt,strtotime($previousRide['arrival'])+$minimum);
             }
-            if ($departure<$readyAt) { return null; }
+            if ($departure<$readyAt) {
+                if ($reject) $reject($previousRide===null ? 'missed-boarding' : 'missed-transfer',
+                    ['point'=>$leg['from'],'departure'=>$leg['departure'],'ready'=>date(DATE_ATOM,$readyAt)]);
+                return null;
+            }
             $firstBoarding ??= $departure;
             $boardings++; $cursor=$arrival; $legs[]=$leg; $previousRide=$leg;
         }
-        if (!$legs || $cursor<$now) { return null; }
+        if (!$legs || $cursor<$now) { if ($reject) $reject('empty'); return null; }
         $journey['legs']=$legs;
         $journey['departure']=date(DATE_ATOM,$now); $journey['arrival']=date(DATE_ATOM,$cursor);
         $journey['duration']=$cursor-$now; $journey['walkMinutes']=(int)ceil($walkSeconds/60);

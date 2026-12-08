@@ -1007,33 +1007,6 @@
     return transitLegs().find(leg => !Number.isFinite(timeValue(leg.arrival)) || timeValue(leg.arrival) >= now) || null;
   }
 
-  async function readSearchStream(response, onProgress) {
-    const reader = response.body.getReader(), decoder = new TextDecoder();
-    let pending = '', result, error;
-    const accept = line => {
-      if (!line.trim()) return;
-      const event = JSON.parse(line);
-      if (event.progress) onProgress(event.progress);
-      if (event.result) result = event.result;
-      if (event.error) error = event.error;
-    };
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) { accept(pending + decoder.decode()); break; }
-        pending += decoder.decode(value, { stream: true });
-        let end;
-        while ((end = pending.indexOf('\n')) !== -1) {
-          accept(pending.slice(0, end));
-          pending = pending.slice(end + 1);
-        }
-      }
-    } finally { reader.releaseLock(); }
-    if (error) throw new Error(error);
-    if (!result) throw new Error('The search ended before a result arrived. Please try again.');
-    return result;
-  }
-
   async function api(action, params = {}, signal, onProgress) {
     const url = new URL('api.php', window.location.href);
     url.searchParams.set('action', action);
@@ -1041,7 +1014,7 @@
     if (onProgress) url.searchParams.set('stream', '1');
     const response = await fetch(url, { signal, headers: { Accept: onProgress ? 'application/x-ndjson, application/json' : 'application/json' } });
     if (onProgress && response.body && response.headers.get('Content-Type')?.includes('application/x-ndjson')) {
-      return readSearchStream(response, onProgress);
+      return window.NextstopSearchStream(response, { onProgress });
     }
     let data;
     try { data = await response.json(); }

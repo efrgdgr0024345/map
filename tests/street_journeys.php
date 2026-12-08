@@ -4,6 +4,7 @@ require dirname(__DIR__).'/bootstrap.php';
 
 use App\Demo;
 use App\Geo;
+use App\RouteTrace;
 use App\StreetJourneys;
 use App\Transit;
 use App\WalkingRouteException;
@@ -106,6 +107,27 @@ try {
     sjCheck($failure['journeys']===[] && $failure['walkRouting']==='unavailable','a failed walking provider produces no fabricated road route or leave time');
     sjCheck(!str_contains(json_encode($failure),'Private provider request'),'raw provider errors and personal requests are not echoed to the client');
     sjCheck($calls===2,'a shared failed walking link is not retried for every bus alternative');
+
+    $otherBoarding=['id'=>'OTHER','name'=>'Different stand','lat'=>-31.951,'lon'=>115.85];
+    $traceService=sjService(static fn()=>sjResponse([
+        sjJourney([Demo::walk($home,$a,$now,$now+120),sjRide('good',$a,$b,$now+600,$now+1200),Demo::walk($b,$goal,$now+1200,$now+1320)]),
+        sjJourney([Demo::walk($home,$otherBoarding,$now,$now+120),sjRide('bad',$otherBoarding,$b,$now+600,$now+1260),Demo::walk($b,$goal,$now+1260,$now+1380)]),
+    ]));
+    $events=[];
+    $trace=new RouteTrace(static function(array $event) use (&$events):void { $events[]=$event; });
+    $lookupCount=0;
+    $traceRouter=static function(array $from,array $to) use (&$events,&$lookupCount):array {
+        $lookupCount++;
+        sjCheck(end($events)['type']==='walk-start'&&end($events)['attempt']===$lookupCount,'walking lookup is reported before the provider begins');
+        if (($to['id'] ?? '')==='OTHER') { throw new WalkingRouteException('no_route'); }
+        return sjProvider($from,$to,120);
+    };
+    $traced=StreetJourneys::plan($traceService,$home,$goal,$now,$traceRouter,static fn()=>0.0,trace:$trace);
+    $byType=static fn(string $type):array=>array_values(array_filter($events,static fn($event)=>$event['type']===$type));
+    $walkStart=$byType('walk-start'); $walkResult=$byType('walk-result'); $walkFailed=$byType('walk-failed');
+    sjCheck(array_column($walkStart,'attempt')===[1,2,3]&&count($walkResult)===2&&count($walkFailed)===1,'trace includes each distinct walking attempt and its outcome');
+    sjCheck($walkFailed[0]['id']===$walkStart[2]['id']&&$walkFailed[0]['to']===$otherBoarding&&!isset($walkFailed[0]['geometry'])&&count($walkResult[0]['geometry'])===3,'trace preserves returned geometry and shows failed attempts by their endpoints');
+    sjCheck(count($traced['journeys'])===1&&$byType('candidate-rejected')[0]['reason']==='unverified-walk'&&$byType('selection')[0]['chosen']===RouteTrace::candidateId($traced['journeys'][0]),'the trace records the actual rejection and selection');
 
     $empty=sjService(static fn()=>['mode'=>'timetable','journeys'=>[],'message'=>'No timetable service']);
     $unused=0;

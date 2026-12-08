@@ -147,7 +147,10 @@ try {
             if (!($service instanceof App\Transit) && (count(array_unique($modes))!==3 || $longWalks==='0')) {
                 $result=['mode'=>'demo','journeys'=>[],'message'=>'Import the real timetable to search with transport preferences.']; break;
             }
-            $result=App\StreetJourneys::plan($service,$from,$to,$at,null,null,$deadline,max(0,$at-$now),$progress,$boarding);
+            $trace=$record && ($_GET['trace'] ?? '')==='1'
+                ? new App\RouteTrace(static fn(array $event)=>$record(['trace'=>$event],true)) : null;
+            $trace?->emit('search',['from'=>$from,'to'=>$to,'time'=>date(DATE_ATOM,$at),'deadline'=>$deadline!==null ? date(DATE_ATOM,$deadline) : null,'modes'=>$modes]);
+            $result=App\StreetJourneys::plan($service,$from,$to,$at,null,null,$deadline,max(0,$at-$now),$progress,$boarding,$trace);
             break;
         case 'walking-access':
             $result=App\WalkingAccess::resolve(point((string)($_GET['at'] ?? '')));
