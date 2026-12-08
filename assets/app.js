@@ -1150,18 +1150,15 @@
       const status = await api('status');
       state.status = status;
       const demo = status.mode === 'demo';
-      $('data-banner').classList.toggle('is-demo', demo);
-      $('data-banner-text').textContent = demo ? 'Demo network · illustrative journeys and vehicles' : 'Timetable estimates · vehicle locations are not live GPS';
-      $('compact-schedule-status').textContent = demo ? 'Demo · illustrative' : 'Scheduled';
       $('estimate-label').textContent = demo ? 'DEMO' : 'SCHEDULED';
       $('legend-note').textContent = demo ? 'Illustrative demo positions' : 'Positions estimated from timetable';
-      $('data-banner').title = status.message || '';
+      $('estimate-label').title = status.message || '';
       if (status.routeRevision && state.routeCatalog && String(status.routeRevision) !== state.routeRevision) refreshRouteCatalog();
       updateNextService();
       renderLastMileUber();
-    } catch (error) {
-      $('data-banner-text').textContent = 'Network status unavailable · retrying shortly';
-      $('data-banner').classList.add('is-demo');
+    } catch {
+      $('estimate-label').title = 'Network status unavailable · retrying shortly';
+      if (!state.status) $('legend-note').textContent = 'Network status unavailable';
     }
   }
 
@@ -3582,7 +3579,6 @@
   function init() {
     if (!window.L) {
       message('The map library could not load. Check your connection and reload the page.', true);
-      $('data-banner-text').textContent = 'Map unavailable';
       $('network-count').textContent = 'Connection needed';
       return;
     }
@@ -3904,7 +3900,9 @@
     }
   };
   init();
-  restoreTripSearch();
-  map.on('moveend', saveTripView);
-  window.addEventListener('pagehide', saveTripView);
+  if (map) {
+    restoreTripSearch();
+    map.on('moveend', saveTripView);
+    window.addEventListener('pagehide', saveTripView);
+  }
 })();

@@ -44,14 +44,6 @@ function assetUrl(string $path): string
   <main class="journey-panel" id="journey-panel" aria-label="Plan your journey" tabindex="-1">
     <button type="button" id="sheet-handle" class="panel-handle" aria-label="Drag down or tap to hide journey panel" aria-controls="journey-panel"><span aria-hidden="true"></span></button>
     <button type="button" id="close-panel" class="panel-close" aria-label="Hide journey panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
-    <div class="panel-intro">
-      <div class="eyebrow">A BETTER WAY TO GET THERE</div>
-      <h1>Your city.<br><span>In motion.</span></h1>
-      <p>Find your next ride. See what’s coming.</p>
-    </div>
-
-    <div class="data-banner" id="data-banner" role="status"><span class="status-dot"></span><span id="data-banner-text">Connecting to the network…</span><span id="compact-schedule-status" class="compact-schedule-status">Scheduled</span></div>
-
     <form id="journey-form" autocomplete="off">
       <div class="location-fields">
         <div class="location-rail" aria-hidden="true"><span class="origin-dot"></span><span class="rail-line"></span><span class="destination-dot"></span></div>
