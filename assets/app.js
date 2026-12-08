@@ -103,7 +103,7 @@
     destination: null, field: 'destination', pickField: null,
     journeys: [], selected: null, journeyMode: null, timeMode: 'now', searchModes, wholeNetwork: false, status: null,
     vehicles: [], markers: new Map(), placeMarkers: {},
-    requestNumber: 0, searchNumber: 0, vehicleController: null,
+    requestNumber: 0, searchNumber: 0, vehicleController: null, boardingChoice: null, boardingPlan: null,
     nextTrip: null, planNumber: 0, searchTimer: null, searchController: null, needsJourneyFit: false,
     panelOpen: false, timetableController: null, timetableHistory: [], timetableNumber: 0, timetableFocus: null,
     routeCatalog: null, routeRevision: '', routeEtag: '', routeRefresh: null, routeDb: null,
@@ -426,7 +426,9 @@
       ? `Later on this route between these stops · ${journeyClock(result.departure)}${result.arrangement ? ' · booking or driver arrangement may be required' : ''}`
       : 'Last scheduled ride on this route between these stops for this service day.';
     const note = make('span', 'rider-note', text);
-    if (result.tripId) note.append(timetableButton('View later service', tripQuery({ tripId: result.tripId, serviceDate: leg.serviceDate })));
+    if (query) note.append(nearbyButton(result.tripId ? 'View later service' : 'View departures', () => {
+      openTimetable({ ...query, list: '1', fromName: leg.from.name, toName: leg.to.name, routeName: leg.routeName });
+    }, 'next-timetable'));
     container.append(note);
   }
 
@@ -867,16 +869,19 @@
 
   async function loadTimetable(query) {
     if (state.timetableController) state.timetableController.abort();
+    state.boardingPlan?.abort();
     state.timetableController = new AbortController();
     const request = ++state.timetableNumber;
-    $('timetable-title').textContent = query.trip ? 'Service timetable' : 'Stop timetable';
+    $('timetable-title').textContent = query.list ? `Departures from ${query.fromName}` : query.trip ? 'Service timetable' : 'Stop timetable';
     $('timetable-description').textContent = 'Finding the scheduled times…';
     $('timetable-content').replaceChildren(make('p', 'timetable-empty', 'Loading timetable…'));
     try {
-      const data = await api('timetable', query, state.timetableController.signal);
+      const params = query.list ? { trip: query.trip, date: query.date, from: query.from, to: query.to, boarding: query.boarding, list: '1' } : query;
+      const data = await api(query.list ? 'later-departure' : 'timetable', params, state.timetableController.signal);
       if (request !== state.timetableNumber) return;
       const container = $('timetable-content');
       container.replaceChildren();
+      if (query.list) { renderDeparturePicker(container, data, query); return; }
       const tripView = Boolean(data.trip);
       $('timetable-title').textContent = tripView ? `${data.trip.routeName} · ${data.trip.headsign || 'Service timetable'}` : data.stop ? data.stop.name : 'Stop timetable';
       const serviceDate = String(data.serviceDate || (data.trip && data.trip.serviceDate) || '');
@@ -929,6 +934,67 @@
       retry.type = 'button';
       retry.addEventListener('click', () => loadTimetable(query));
       $('timetable-content').replaceChildren(make('p', 'timetable-empty', error.message), retry);
+    }
+  }
+
+  function renderDeparturePicker(container, data, query) {
+    $('timetable-description').textContent = `Route ${query.routeName} to ${query.toName} · Upcoming times on this service day · Perth time`;
+    if (!data.departures?.length) {
+      container.append(make('p', 'departure-picker-status', 'No upcoming services between these stops on this service day.'));
+      return;
+    }
+    const status = make('p', 'departure-picker-status', 'Choose a departure to recalculate the journey.');
+    const list = make('div', 'departure-picker-list');
+    for (const departure of data.departures) {
+      const current = departure.tripId === query.trip && departure.departure === query.boarding;
+      const button = nearbyButton('', () => chooseDeparture(departure, status, list), 'departure-picker-option');
+      button.disabled = Boolean(departure.arrangement || timeValue(departure.departure) < Date.now());
+      button.append(make('strong', '', journeyClock(departure.departure)), make('span', '', departure.headsign || query.toName));
+      if (departure.arrangement || current) button.append(make('small', '', departure.arrangement ? 'Check booking or access with the operator' : 'Current choice'));
+      list.append(button);
+    }
+    container.append(status, list);
+  }
+
+  function boardingParams(choice) {
+    return choice ? { boardTrip: choice.tripId, boardDate: choice.serviceDate, boardStop: choice.stopId, boardAt: choice.departure } : {};
+  }
+
+  async function chooseDeparture(choice, status, list) {
+    const existing = state.selected;
+    if (!existing || !state.origin || !state.destination || state.boardingPlan) return;
+    if (timeValue(choice.departure) <= Date.now()) { status.textContent = 'That service has left. Choose another time.'; return; }
+    const gps = state.userLocation, firstRide = transitLegs()[0];
+    const useGps = state.locationConsent && gps?.accuracy && gps.accuracy <= 80 && Date.now() - gps.timestamp < 60000
+      && (state.origin.name === 'Your location' || (firstRide && timeValue(firstRide.departure) <= Date.now()));
+    const from = useGps ? { lat: gps.lat, lon: gps.lon, name: 'Your location' } : state.origin;
+    const to = state.destination, arriveBy = existing.arriveBy || arrivalTiming().deadline;
+    const controller = new AbortController(); state.boardingPlan = controller;
+    const buttons = [...list.querySelectorAll('button:not(:disabled)')];
+    buttons.forEach(button => { button.disabled = true; });
+    status.textContent = 'Recalculating for this departure…';
+    try {
+      const data = await api('plan', { from: `${from.lat},${from.lon}`, to: `${to.lat},${to.lon}`, ...searchPreferences(),
+        ...boardingParams(choice), ...(arriveBy ? { arriveBy } : {}) }, controller.signal, phase => {
+        if (state.boardingPlan === controller && progressText[phase]) status.textContent = progressText[phase];
+      });
+      if (controller.signal.aborted || state.selected !== existing || state.destination !== to) return;
+      const journey = data.journeys?.find(option => transitLegs(option).some(leg => String(leg.tripId) === choice.tripId
+        && String(leg.from?.id) === choice.stopId && leg.serviceDate === choice.serviceDate && timeValue(leg.departure) === timeValue(choice.departure)));
+      if (!journey) { status.textContent = data.message || 'This departure cannot complete your journey. Choose another time.'; return; }
+      if (arriveBy) journey.arriveBy = arriveBy;
+      cancelPendingPlan();
+      state.origin = from; state.boardingChoice = choice;
+      $('origin-input').value = from.name; updatePlaceMarker('origin');
+      showPlannedJourneys([journey], data.mode, journey);
+      $('timetable-dialog').close();
+      message(`Journey updated for the ${journeyClock(choice.departure)} departure.`);
+      if (isMobile()) setPanel(false);
+    } catch (error) {
+      if (error.name !== 'AbortError') status.textContent = error.message || 'Unable to recalculate. Choose another time.';
+    } finally {
+      if (state.boardingPlan === controller) state.boardingPlan = null;
+      buttons.forEach(button => { button.disabled = false; });
     }
   }
 
@@ -2765,7 +2831,7 @@
       if (!state.origin || !state.destination) { localStorage.removeItem(savedTripKey); $('forget-saved-trip').hidden = true; return; }
       localStorage.setItem(savedTripKey, JSON.stringify({ version: 1, origin: state.origin, destination: state.destination,
         timeMode: state.timeMode, date: $('arrival-date').value, time: $('arrival-time').value,
-        selectedId: state.selected?.id,
+        selectedId: state.selected?.id, boarding: state.boardingChoice,
         view: { center: [map.getCenter().lat, map.getCenter().lng], zoom: map.getZoom() }, mapOnly: state.mapOnly }));
       $('forget-saved-trip').hidden = false;
     } catch { /* Private browsing/storage limits must not block planning. */ }
@@ -2791,6 +2857,9 @@
       state.destination = saved.destination; state.originUserChosen = true; state.awaitingGpsOrigin = false;
       $('forget-saved-trip').hidden = false;
       state.restoredTripId = typeof saved.selectedId === 'string' ? saved.selectedId : null;
+      const boarding = saved.boarding;
+      if (boarding && typeof boarding.tripId === 'string' && typeof boarding.stopId === 'string'
+        && /^\d{8}$/.test(boarding.serviceDate) && timeValue(boarding.departure) > Date.now()) state.boardingChoice = boarding;
       $('origin-input').value = state.origin.name; $('destination-input').value = state.destination.name;
       updatePlaceMarker('origin'); updatePlaceMarker('destination');
       state.timeMode = saved.timeMode === 'arrive' ? 'arrive' : 'now';
@@ -2880,6 +2949,7 @@
     const timing = arrivalTiming();
     if (timing.error) { cancelPendingPlan(); message(timing.error, true); return; }
     const { deadline } = timing;
+    if (state.boardingChoice && timeValue(state.boardingChoice.departure) <= Date.now()) state.boardingChoice = null;
     saveTripSearch();
     if (state.origin && state.origin.name === 'Your location' && state.userLocation) {
       state.origin = { ...state.origin, lat: state.userLocation.lat, lon: state.userLocation.lon };
@@ -2891,7 +2961,8 @@
       else beginMapPick('destination');
       return;
     }
-    const signature = `${state.origin.lat.toFixed(6)},${state.origin.lon.toFixed(6)}:${state.destination.lat.toFixed(6)},${state.destination.lon.toFixed(6)}:${deadline || 'now'}:${JSON.stringify(searchPreferences())}`;
+    const boarding = boardingParams(state.boardingChoice);
+    const signature = `${state.origin.lat.toFixed(6)},${state.origin.lon.toFixed(6)}:${state.destination.lat.toFixed(6)},${state.destination.lon.toFixed(6)}:${deadline || 'now'}:${JSON.stringify([searchPreferences(), boarding])}`;
     if (signature === state.planSignature && (state.planController || (automatic && state.selected))) return;
     if (state.planController) state.planController.abort();
     const controller = new AbortController();
@@ -2904,7 +2975,7 @@
     searchProgress('plan', 'endpoints');
     $('search-results').hidden = true;
     try {
-      const data = await api('plan', { from: `${state.origin.lat},${state.origin.lon}`, to: `${state.destination.lat},${state.destination.lon}`, ...searchPreferences(), ...(deadline ? { arriveBy: deadline } : {}) }, controller.signal, phase => {
+      const data = await api('plan', { from: `${state.origin.lat},${state.origin.lon}`, to: `${state.destination.lat},${state.destination.lon}`, ...searchPreferences(), ...boarding, ...(deadline ? { arriveBy: deadline } : {}) }, controller.signal, phase => {
         if (request === state.planNumber) searchProgress('plan', phase);
       });
       if (request !== state.planNumber) return;
@@ -2914,6 +2985,7 @@
       }
       if (!data.journeys || data.journeys.length === 0) {
         clearJourney(false);
+        if (boarding.boardTrip) saveTripSearch();
         message(deadline ? (data.mode === 'demo' ? 'Arrival planning needs the real timetable. Please try again when timetable data is available.' : 'No journey can reach your destination by that time. Choose a later arrival or another destination.') : (data.message || 'No upcoming journey was found. Try a closer stop or another destination.'), true);
         if (data.walkingIssue && ['no_segment','no_route'].includes(data.walkingIssue.reason) && ['origin','destination'].includes(data.walkingIssue.endpoint)) {
           const field=data.walkingIssue.endpoint==='origin'?'origin':'destination';
@@ -2928,12 +3000,7 @@
         }
         return;
       }
-      state.journeys = data.journeys;
-      state.journeyMode = data.mode === 'timetable' ? 'timetable' : 'demo';
-      renderJourneyOptions();
-      $('journey-results').hidden = false;
-      document.querySelector('.journey-panel').classList.add('has-journey');
-      selectJourney(data.journeys.find(j => j.id === state.restoredTripId) || data.journeys[0]);
+      showPlannedJourneys(data.journeys, data.mode, data.journeys.find(j => j.id === state.restoredTripId) || data.journeys[0]);
       state.restoredTripId = null;
       if (state.restoredTripView) {
         const view = state.restoredTripView; state.restoredTripView = null;
@@ -2953,6 +3020,15 @@
     }
   }
 
+  function showPlannedJourneys(journeys, mode, choice) {
+    state.journeys = journeys;
+    state.journeyMode = mode === 'timetable' ? 'timetable' : 'demo';
+    renderJourneyOptions();
+    $('journey-results').hidden = false;
+    $('journey-panel').classList.add('has-journey');
+    selectJourney(choice);
+  }
+
   function renderJourneyOptions() {
     const container = $('journey-options');
     container.replaceChildren();
@@ -2965,7 +3041,8 @@
       const time = make('span', 'option-time', String(minutes(duration)));
       time.append(make('small', '', 'min'));
       const legs = transitLegs(journey);
-      const label = index === 0 ? (journey.arriveBy ? 'Latest departure' : 'Quickest arrival') : `${Number(journey.transfers) || 0} ${Number(journey.transfers) === 1 ? 'transfer' : 'transfers'}`;
+      const label = index === 0 ? (state.boardingChoice ? `${journeyClock(state.boardingChoice.departure)} departure`
+        : journey.arriveBy ? 'Latest departure' : 'Quickest arrival') : `${Number(journey.transfers) || 0} ${Number(journey.transfers) === 1 ? 'transfer' : 'transfers'}`;
       button.append(time, make('span', 'option-label', label));
       button.title = `${clock(journey.arrival)} arrival · ${legs.map(leg => leg.routeName).join(' → ') || 'Walking'}`;
       button.addEventListener('click', () => selectJourney(journey));
@@ -3297,6 +3374,8 @@
 
   function clearJourney(showMessage = true) {
     hideJourneyWeather();
+    state.boardingChoice = null;
+    state.boardingPlan?.abort();
     clearWalkingAccess();
     if (showMessage) { try { localStorage.removeItem('nextstop-active-trip-v1'); } catch {} state.restoredTripView = null; $('forget-saved-trip').hidden = true; }
     cancelPendingPlan();
@@ -3627,6 +3706,7 @@
       openTimetable(state.timetableHistory[state.timetableHistory.length - 1], false);
     });
     $('timetable-dialog').addEventListener('close', () => {
+      state.boardingPlan?.abort();
       const suspended = state.mapOnlyClosedDialogs.get($('timetable-dialog')) || 0;
       if (suspended) { state.mapOnlyClosedDialogs.set($('timetable-dialog'), suspended - 1); return; }
       if (state.timetableController) state.timetableController.abort();
@@ -3813,6 +3893,7 @@
     getMapCenter: () => { const point = map.getCenter(); return { lat: point.lat, lon: point.lng }; },
     showJourney: (journey, from, to) => {
       cancelPendingPlan(); state.origin = { ...from }; state.destination = { ...to }; state.originUserChosen = true;
+      state.boardingChoice = null;
       state.timeMode = journey.arriveBy ? 'arrive' : 'now';
       if (journey.arriveBy) setArrivalInputs(journey.arriveBy);
       syncJourneyTiming();

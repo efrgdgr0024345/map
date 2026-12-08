@@ -19,7 +19,7 @@ final class StreetJourneys
      * The injected provider/monotonic clock are local dependencies, never HTTP inputs.
      * Street paths containing personal endpoints are memoized only in this request.
      */
-    public static function plan(object $service, array $from, array $to, int $now, ?callable $router = null, ?callable $clock = null, ?int $arriveBy = null, int $startDelaySeconds = 0, ?callable $progress = null): array
+    public static function plan(object $service, array $from, array $to, int $now, ?callable $router = null, ?callable $clock = null, ?int $arriveBy = null, int $startDelaySeconds = 0, ?callable $progress = null, ?array $boarding = null): array
     {
         if ($service instanceof Demo) {
             $response=$service->plan($from,$to,$now);
@@ -43,8 +43,8 @@ final class StreetJourneys
             $planStarted=(float)$clock();
             if ($service instanceof Transit) {
                 $response=$arriveBy!==null
-                    ? $service->planArrivingBy($from,$to,$planningNow,$arriveBy,$durations,$wide,$progress)
-                    : $service->plan($from,$to,$planningNow,$durations,$wide,$progress);
+                    ? $service->planArrivingBy($from,$to,$planningNow,$arriveBy,$durations,$wide,$progress,$boarding)
+                    : $service->plan($from,$to,$planningNow,$durations,$wide,$progress,$boarding);
                 $wide=$wide || !empty($response['searchedWider']);
             } else { $response=$service->plan($from,$to,$planningNow,$durations); }
             $lastPlanSeconds=max(0.0,(float)$clock()-$planStarted);
@@ -125,6 +125,17 @@ final class StreetJourneys
         foreach ($pool as $journey) {
             $ready=self::finish($journey,$paths,$arriveBy===null ? $readyNow : max($readyNow,strtotime($journey['departure'])),$service);
             if($ready!==null && $service instanceof Transit && !$service->permitsJourney($ready)){$preferenceRejected=true;continue;}
+            if ($boarding && !empty($ready['leaveAt'])) {
+                $shift=strtotime($ready['leaveAt'])-strtotime($ready['departure']);
+                foreach ($ready['legs'] as &$leg) {
+                    if ($leg['mode']!=='walk') { break; }
+                    $leg['departure']=date(DATE_ATOM,strtotime($leg['departure'])+$shift);
+                    $leg['arrival']=date(DATE_ATOM,strtotime($leg['arrival'])+$shift);
+                }
+                unset($leg);
+                $ready['departure']=$ready['leaveAt'];
+                $ready['duration']-=$shift;
+            }
             if ($ready!==null && ($arriveBy===null || strtotime($ready['arrival'])<=$arriveBy)) { $verified[self::candidateKey($ready)]=$ready; }
         }
         $verified=array_values($verified);

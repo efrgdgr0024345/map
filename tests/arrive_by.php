@@ -95,6 +95,17 @@ try{
  abCheck($board($planner->plan($local,$beyond,$now))==='Next','shorter boarding walk survives the same service and onward transfer');
  $next=['id'=>'Next','lat'=>-32.15,'lon'=>115.721];
  abCheck($board($planner->plan($local,$link,$now,[App\Geo::walkingKey($local,$next)=>1000]))==='First','a closer stop with a verified walk that misses the bus is skipped');
+ $addRide('later-through','Next','Link',3600,4000);
+ $addRide('later-onward','Link','Beyond',4300,4900);
+ $day=date('Ymd',$now);
+ $boardTimes=$planner->laterDeparture('through',$day,'Next','Link',$now+900,$now);
+ abCheck(array_column($boardTimes['departures'],'tripId')===['through','later-through'],'departure picker lists every upcoming compatible ride from the selected stop');
+ $pinned=['key'=>$day.'-later-through','stopId'=>'Next','departure'=>$now+3600];
+ $fixed=StreetJourneys::plan($planner,$local,$beyond,$now,$router,null,null,0,null,$pinned);
+ abCheck(array_column($fixed['journeys'][0]['legs'],'tripId')===['later-through','later-onward'],'selected departure remains fixed while the planner recalculates the onward connection');
+ abCheck($fixed['journeys'][0]['departure']===$fixed['journeys'][0]['leaveAt'],'picked trip starts at the verified leave time, excluding the wait before leaving home');
+ $expectedDeadline=StreetJourneys::plan($planner,$local,$beyond,$now,$router,null,$now+4500,0,null,$pinned);
+ abCheck(!$expectedDeadline['journeys'],'selected departure cannot bypass the arrival deadline');
  for($i=0;$i<6;$i++){
   $stop='Close'.$i;
   $db->prepare('INSERT INTO stops VALUES (?,?,?,?)')->execute([$stop,$stop,-32.00,115.70+$i*.0001]);

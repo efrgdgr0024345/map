@@ -131,11 +131,23 @@ try {
                 if ($timestamp<$now-120 || $timestamp>$now+14*86400) { throw new InvalidArgumentException('Plan between now and fourteen days ahead.'); }
                 if ($field==='at') { $at=max($now,$timestamp); } else { $deadline=$timestamp; }
             }
+            $boarding=null;
+            if (isset($_GET['boardTrip']) || isset($_GET['boardStop']) || isset($_GET['boardDate']) || isset($_GET['boardAt'])) {
+                $trip=$_GET['boardTrip'] ?? ''; $stop=$_GET['boardStop'] ?? ''; $day=$_GET['boardDate'] ?? '';
+                $selected=App\GoogleCalendar::dateTime($_GET['boardAt'] ?? '');
+                if (!$service instanceof App\Transit || $trip==='' || $stop==='' || max(strlen($trip),strlen($stop))>200
+                    || !preg_match('/^[0-9]{8}$/D',$day) || $selected<$at || $selected>$now+14*86400) {
+                    throw new InvalidArgumentException('Choose an upcoming scheduled departure.');
+                }
+                if ($deadline!==null && $selected>=$deadline) { throw new InvalidArgumentException('That departure is after your arrival deadline.'); }
+                $boarding=['key'=>$day.'-'.$trip,'stopId'=>$stop,'departure'=>$selected];
+                $at=max($at,$selected-10800);
+            }
             if ($deadline!==null && $deadline<=$at) { throw new InvalidArgumentException('Arrival must be after departure.'); }
             if (!($service instanceof App\Transit) && (count(array_unique($modes))!==3 || $longWalks==='0')) {
                 $result=['mode'=>'demo','journeys'=>[],'message'=>'Import the real timetable to search with transport preferences.']; break;
             }
-            $result=App\StreetJourneys::plan($service,$from,$to,$at,null,null,$deadline,max(0,$at-$now),$progress);
+            $result=App\StreetJourneys::plan($service,$from,$to,$at,null,null,$deadline,max(0,$at-$now),$progress,$boarding);
             break;
         case 'walking-access':
             $result=App\WalkingAccess::resolve(point((string)($_GET['at'] ?? '')));
@@ -197,7 +209,7 @@ try {
                 || !preg_match('/^[0-9]{8}$/D',$date) || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/D',$boarding)) {
                 throw new InvalidArgumentException('Invalid service or stop information.');
             }
-            $result=$service->laterDeparture($trip,$date,$from,$to,App\GoogleCalendar::dateTime($boarding));
+            $result=$service->laterDeparture($trip,$date,$from,$to,App\GoogleCalendar::dateTime($boarding),($_GET['list'] ?? '')==='1' ? time() : null);
             break;
         case 'timetable':
             $stop=trim((string)($_GET['stop'] ?? '')); $trip=trim((string)($_GET['trip'] ?? ''));

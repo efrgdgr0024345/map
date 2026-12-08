@@ -20,6 +20,7 @@ try {
     const departure = new Date(Date.now() + 20 * 60000).toISOString();
     const arrival = new Date(Date.now() + 30 * 60000).toISOString();
     const later = new Date(Date.now() + 40 * 60000).toISOString();
+    const latest = new Date(Date.now() + 50 * 60000).toISOString();
     const leg = { mode: 'bus', routeId: 'r503', routeName: '503', tripId: 'trip', serviceDate: '20261207', headsign: 'Fixture terminus', from, to, departure, arrival };
     const journey = { id: 'journey', legs: [leg], departure, arrival, walkRouting: 'street' };
     const toilets = [
@@ -27,6 +28,7 @@ try {
       { id: '124', name: 'Unknown hours toilet', lat: -31.9494, lon: 115.8596, hours: 'Hours not supplied', sourceUrl: 'https://toiletmap.gov.au/facility/124' }
     ];
     let backupCalls = 0, phoneCalls = 0, toiletCalls = 0, onlyUnknownToilets = false;
+    const pickedDepartures = [];
     const phone = { id: 'p1', name: 'Fixture phone', lat: -31.9505, lon: 115.8587, phoneCount: 1 };
     const visiblePin = selector => page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(pin => {
       const { x, y, width, height } = pin.getBoundingClientRect();
@@ -49,6 +51,13 @@ try {
         assert.equal(query.get('to'), to.id);
         backupCalls++;
       }
+      if (action === 'plan' && query.has('boardTrip')) {
+        const choice = Object.fromEntries(query);
+        pickedDepartures.push(choice);
+        if (choice.boardTrip === 'later-trip') return route.fulfill({ json: { mode: 'timetable', journeys: [], message: 'This departure has no onward connection.' } });
+        const laterLeg = { ...leg, tripId: 'latest-trip', departure: latest, arrival: new Date(Date.parse(latest) + 600000).toISOString() };
+        return route.fulfill({ json: { mode: 'timetable', journeys: [{ ...journey, id: 'picked-journey', departure: latest, arrival: laterLeg.arrival, legs: [laterLeg] }] } });
+      }
       const withinBounds = point => {
         const [west, south, east, north] = query.get('bbox').split(',').map(Number);
         return point.lat >= south && point.lat <= north && point.lon >= west && point.lon <= east;
@@ -64,7 +73,8 @@ try {
         toilets: { toilets: action === 'toilets' ? (onlyUnknownToilets ? toilets.slice(1) : toilets).filter(withinBounds) : [], updatedAt: new Date().toISOString(), stale: false },
         phones: { phones: action === 'phones' && withinBounds(phone) ? [phone] : [], updatedAt: new Date().toISOString(), source: 'Telstra' },
         plan: { mode: 'timetable', journeys: [journey] },
-        'later-departure': { checked: true, departure: later, tripId: 'later-trip' }
+        'later-departure': query.get('list') === '1' ? { checked: true, departures: [leg, { ...leg, tripId: 'later-trip', headsign: 'No onward connection', departure: later }, { ...leg, tripId: 'latest-trip', headsign: 'Latest ride', departure: latest }].map(item => ({ ...item, stopId: from.id })) }
+          : { checked: true, departure: later, tripId: 'later-trip' }
       };
       return route.fulfill({ json: data[action] || {} });
     });
@@ -186,7 +196,22 @@ try {
     assert.match(await service.innerText(), /Use the signed temporary stop/);
     assert.match(await service.innerText(), /assigns stands/);
     assert.doesNotMatch(await service.innerText(), /Expired notice|Different route/);
-    if (width < 760) await page.locator('#close-panel').click();
+    await service.getByRole('button', { name: 'View later service' }).click();
+    const departures = page.getByRole('dialog', { name: /Departures from Perth Busport Zone A/ });
+    await departures.getByRole('button', { name: /Latest ride/ }).waitFor();
+    assert.equal(await departures.locator('.departure-picker-option').count(), 3);
+    await departures.getByRole('button', { name: /No onward connection/ }).click();
+    await departures.getByText('This departure has no onward connection.').waitFor();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('nextstop-active-trip-v1')).selectedId), 'journey');
+    await departures.getByRole('button', { name: /Latest ride/ }).click();
+    await departures.waitFor({ state: 'hidden' });
+    assert.equal(pickedDepartures.at(-1).boardTrip, 'latest-trip');
+    assert.equal(pickedDepartures.at(-1).boardStop, from.id);
+    assert.equal(pickedDepartures.at(-1).boardAt, latest);
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('nextstop-active-trip-v1')));
+    assert.equal(saved.selectedId, 'picked-journey');
+    assert.equal(saved.boarding.tripId, 'latest-trip');
+    if (await page.locator('#close-panel').isVisible()) await page.locator('#close-panel').click();
     await open.click();
     await setting('notices').uncheck();
     await setting('backup').uncheck();
