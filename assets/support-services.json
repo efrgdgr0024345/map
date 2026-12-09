@@ -466,7 +466,7 @@
       "phone": "1800 199 008",
       "offers": [
         {
-          "types": ["tonight"],
+          "types": ["tonight", "crisis"],
           "hours": "After hours. Call the service for current availability.",
           "access": "Advice and referral for urgent accommodation or family violence. Call 000 if someone is in immediate danger."
         }
@@ -479,10 +479,89 @@
       "phone": "1800 007 339",
       "offers": [
         {
-          "types": ["tonight"],
+          "types": ["tonight", "crisis"],
           "hours": "24 hours, every day.",
           "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
           "access": "Family violence support and refuge referrals, including for women with children.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "lifeline",
+      "name": "Lifeline",
+      "source": "https://www.lifeline.org.au?oai_link_source=model_response_hotline",
+      "phone": "13 11 14",
+      "phoneHref": "tel:+61131114?oai_link_source=model_response_hotline",
+      "sms": "0477 13 11 14",
+      "smsHref": "sms:+61477131114?oai_link_source=model_response_hotline",
+      "chat": "https://www.lifeline.org.au/crisis-chat/?oai_link_source=model_response_hotline",
+      "offers": [
+        {
+          "types": ["crisis"],
+          "hours": "24 hours, every day.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Crisis support for anyone in Australia who is feeling overwhelmed or needs someone to talk to.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "mental-health-metro",
+      "name": "Mental Health Emergency Response Line",
+      "source": "https://www.mhc.wa.gov.au/getting-help/helplines/mental-health-emergency-response-line/",
+      "phone": "1300 555 788",
+      "offers": [
+        {
+          "types": ["crisis"],
+          "hours": "24 hours, every day.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Speak to a trained mental health clinician for urgent support in metropolitan Perth.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "kids-helpline",
+      "name": "Kids Helpline",
+      "source": "https://www.kidshelpline.com.au/get-help",
+      "phone": "1800 55 1800",
+      "offers": [
+        {
+          "types": ["crisis"],
+          "hours": "24 hours, every day.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Free, confidential counselling for children and young people.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "respect",
+      "name": "1800RESPECT",
+      "source": "https://1800respect.org.au/",
+      "phone": "1800 737 732",
+      "offers": [
+        {
+          "types": ["crisis"],
+          "hours": "24 hours, every day.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Free support for anyone affected by domestic, family or sexual violence.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "mens-violence",
+      "name": "WA Men’s Domestic Violence Helpline",
+      "source": "https://www.wa.gov.au/organisation/department-of-communities/family-and-domestic-violence-helplines-and-support-services",
+      "phone": "1800 000 599",
+      "offers": [
+        {
+          "types": ["crisis"],
+          "hours": "24 hours, every day.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Information and referrals for men experiencing family violence or concerned about their own behaviour.",
           "holidays": "open"
         }
       ]

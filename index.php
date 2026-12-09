@@ -159,15 +159,25 @@ function assetUrl(string $path): string
       <h2 id="support-title">Forgotten person</h2>
       <button class="dialog-close" type="button" id="support-close" aria-label="Close forgotten person services">×</button>
     </header>
-    <p class="support-intro">Choose what you need to see services on the map.</p>
+    <label class="support-crisis"><input type="checkbox" id="support-crisis"><span>Crisis helplines</span></label>
+    <div id="support-emergency" class="support-emergency" hidden>
+      <span>Immediate danger or a life-threatening emergency</span>
+      <a href="tel:000" class="support-contact support-call-button">Call 000</a>
+    </div>
     <fieldset class="support-filters" id="support-filters">
       <legend>Services</legend>
     </fieldset>
+    <fieldset class="support-time" id="support-hours-filter">
+      <legend>Opening hours</legend>
+      <label><input type="radio" name="support-hours" value="any" checked><span>Any time</span></label>
+      <label><input type="radio" name="support-hours" value="open"><span>Open now</span></label>
+      <label><input type="radio" name="support-hours" value="soon"><span>Opens within an hour</span></label>
+      <label><input type="radio" name="support-hours" value="closed"><span>Currently closed</span></label>
+    </fieldset>
     <div class="support-options">
-      <label><input type="checkbox" id="support-open-only"> Open now only</label>
+      <p class="support-note">Published Perth times. Call first for space or appointments.</p>
       <button type="button" id="support-map">Show map</button>
     </div>
-    <p class="support-note">Hours are published in Perth time. Call first for space, appointments or roster changes.</p>
     <p id="support-status" class="support-status" role="status"></p>
     <div id="support-results" class="support-results"></div>
   </dialog>

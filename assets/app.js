@@ -1831,7 +1831,9 @@
   }
 
   const toiletHoursUnknown = toilet => toilet.hours === 'Hours not supplied';
-  const toiletMatchesSettings = toilet => !settings.openToiletsOnly || !toiletHoursUnknown(toilet);
+  const publicLayerMatches = key => supportUi?.publicMatches(key) !== false;
+  const toiletsOpenOnly = () => settings.openToiletsOnly || supportUi?.timeFilter() === 'open';
+  const toiletMatchesSettings = toilet => publicLayerMatches('toilets') && (!toiletsOpenOnly() || !toiletHoursUnknown(toilet));
 
   async function fetchMapLayerArea(action, signal, focus, hasMatch) {
     const view = map.getBounds();
@@ -1941,6 +1943,10 @@
 
   async function fetchToilets(focus = null) {
     if (!map || !state.toiletsEnabled || document.hidden) return;
+    if (!publicLayerMatches('toilets')) {
+      if (focus) finishLayerFocus(focus, [], 'Choose Any time or Open now in Forgotten person to see public toilets.');
+      return;
+    }
     if (!focus && layerFocus?.layer === 'toilets') return;
     clearTimeout(state.toiletMoveTimer);
     if (state.toiletController) state.toiletController.abort();
@@ -1949,18 +1955,18 @@
     try {
       const data = await fetchMapLayerArea('toilets', controller.signal, focus,
         data => data.stale || pinsInView(validToilets(data)).some(toiletMatchesSettings));
-      if (!state.toiletsEnabled || request !== state.toiletRequest) return;
+      if (!state.toiletsEnabled || !publicLayerMatches('toilets') || request !== state.toiletRequest) return;
       const toilets = validToilets(data);
-      const empty = settings.openToiletsOnly ? 'No toilets listed as open near this area.' : 'No public toilet pins found near this area.';
+      const empty = toiletsOpenOnly() ? 'No toilets listed as open near this area.' : 'No public toilet pins found near this area.';
       const focused = finishLayerFocus(focus, toilets.filter(toiletMatchesSettings), data.stale ? 'Toilet pins hidden · opening status unavailable' : empty);
       state.toiletMetadata = data;
       state.toilets = pinsInView(toilets);
       renderToilets();
       const summary = updateToiletControl();
-      if (focused) mapToast(`${summary}${!settings.openToiletsOnly && state.toilets.some(toiletHoursUnknown) ? ' · Amber WC? pins indicate unknown hours' : ''}${data.limited ? ' · pan or zoom for more' : ''}`);
+      if (focused) mapToast(`${summary}${!toiletsOpenOnly() && state.toilets.some(toiletHoursUnknown) ? ' · Amber WC? pins indicate unknown hours' : ''}${data.limited ? ' · pan or zoom for more' : ''}`);
       else if (!focus && data.stale) mapToast('Toilet pins hidden · opening status unavailable');
     } catch (error) {
-      if (error.name === 'AbortError' || !state.toiletsEnabled || request !== state.toiletRequest) return;
+      if (error.name === 'AbortError' || !state.toiletsEnabled || !publicLayerMatches('toilets') || request !== state.toiletRequest) return;
       state.toilets = [];
       if (state.toiletMetadata) state.toiletMetadata.stale = true;
       renderToilets();
@@ -1975,11 +1981,11 @@
   function updateToiletControl() {
     const unknownCount = state.toilets.filter(toiletHoursUnknown).length;
     const openCount = state.toilets.length - unknownCount;
-    const summary = `${openCount} listed as open${!settings.openToiletsOnly ? ` · ${unknownCount} with unknown hours` : ''}`;
+    const summary = `${openCount} listed as open${!toiletsOpenOnly() ? ` · ${unknownCount} with unknown hours` : ''}`;
     if (state.toiletsEnabled && state.toiletMetadata) {
       $('map-toilets').title = state.toiletMetadata.stale ? 'Public toilets · source unavailable' : summary;
-      $('toilet-count').hidden = state.toiletMetadata.stale;
-      $('toilet-count').textContent = String(openCount + (!settings.openToiletsOnly ? unknownCount : 0));
+      $('toilet-count').hidden = state.toiletMetadata.stale || !publicLayerMatches('toilets');
+      $('toilet-count').textContent = String(openCount + (!toiletsOpenOnly() ? unknownCount : 0));
     }
     return summary;
   }
@@ -2007,6 +2013,7 @@
   function renderPhones() {
     if (!state.phoneLayers) return;
     state.phoneLayers.clearLayers();
+    if (!publicLayerMatches('phones')) { $('phone-count').hidden = true; return; }
     if (!state.phonesEnabled || !state.phoneMetadata) return;
     const zoom = map.getZoom();
     const groups = new Map();
@@ -2067,6 +2074,10 @@
 
   async function fetchPhones(focus = null) {
     if (!state.phonesEnabled || !map) return;
+    if (!publicLayerMatches('phones')) {
+      if (focus) finishLayerFocus(focus, [], 'Choose Any time in Forgotten person to see payphones with unlisted hours.');
+      return;
+    }
     if (!focus && layerFocus?.layer === 'phones') return;
     clearTimeout(state.phonesMoveTimer);
     if (state.phonesController) state.phonesController.abort();
@@ -2075,7 +2086,7 @@
     try {
       const data = await fetchMapLayerArea('phones', state.phonesController.signal, focus,
         data => data.updatedAt === null || pinsInView(validPhones(data)).length > 0);
-      if (!state.phonesEnabled || request !== state.phoneRequest) return;
+      if (!state.phonesEnabled || !publicLayerMatches('phones') || request !== state.phoneRequest) return;
       if (data.updatedAt === null) {
         state.phones = [];
         state.phoneMetadata = null;
@@ -2100,7 +2111,7 @@
       const total = Number.isInteger(physicalPhones) && physicalPhones > 0 ? ` · ${physicalPhones} ${physicalPhones === 1 ? 'phone' : 'phones'}` : '';
       if (focused) mapToast(`${phones.length} phone ${phones.length === 1 ? 'location' : 'locations'}${total}${data.stale ? ' · cached' : ''}`);
     } catch (error) {
-      if (error.name === 'AbortError' || !state.phonesEnabled || request !== state.phoneRequest) return;
+      if (error.name === 'AbortError' || !state.phonesEnabled || !publicLayerMatches('phones') || request !== state.phoneRequest) return;
       if (focus) finishLayerFocus(focus, [], 'Public phones couldn’t load.');
       else mapToast('Public phones couldn’t load.', true, { label: 'Retry', run: () => fetchPhones(startLayerFocus('phones')) });
     }
@@ -3777,10 +3788,18 @@
     supportUi = window.NextstopSupport?.init({
       map, preferences: supportPreferences, save: savePreferences, layerEnabled: key => layers[key], setLayer: setSetting,
       showerMarker: name => showerLayers && map.hasLayer(showerLayers) && showerLayers.getLayers().find(marker => marker.showerName === name),
-      refreshShowers: updateShowers,
+      refreshLayers: () => { updateShowers(); renderToilets(); updateToiletControl(); renderPhones(); fetchToilets(); fetchPhones(); },
       popupOptions: toiletPopupOptions,
       plan: point => { map.closePopup(); chooseSearchPlace('destination', point); },
-      showPoint: (point, marker) => { pauseMapFollowing(); setPanel(false); map.setView(point, 17, { animate: false }); marker.openPopup(); },
+      showPoint: (point, marker, content) => {
+        pauseMapFollowing(); setPanel(false); map.closePopup(); map.setView(point, 17, { animate: false });
+        if (content) {
+          const original = marker.getPopup().getContent();
+          marker.setPopupContent(content);
+          marker.once('popupclose', () => marker.setPopupContent(original));
+        }
+        marker.openPopup();
+      },
       focusPoints: points => finishLayerFocus(startLayerFocus('support'), points, 'No service locations match these filters.'),
       focusPublic: key => key === 'toilets' ? fetchToilets(startLayerFocus(key)) : fetchPhones(startLayerFocus(key)),
       empty: () => mapToast('No service locations match these filters.')
