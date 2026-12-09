@@ -28,7 +28,9 @@ try{for(const width of [320,390,1366]){
  await page.locator('.toilet-marker:not(.toilet-unknown)').click();await page.waitForFunction(()=>document.querySelector('.toilet-popup')?.textContent.includes('Collect key from reception'));
  const text=await page.locator('.toilet-popup').innerText();check(text.includes('Mon-Fri 8am-8pm')&&text.includes('Accessible toilets')&&text.includes('Baby change')&&text.includes('Key required'),`${width}px popup includes published hours and useful facilities`);
  check(text.includes('Fixture Council')&&text.includes('Public holidays may differ')&&details>=1,`${width}px opening a pin fetches additional live access and operator notes`);
- check(await page.locator('.toilet-popup a').getAttribute('href')==='https://toiletmap.gov.au/facility/123',`${width}px popup links to the official facility record`);
+ const popup=page.locator('.toilet-popup');
+ check(await popup.getByRole('link',{name:'National Public Toilet Map · official record'}).getAttribute('href')==='https://toiletmap.gov.au/facility/123',`${width}px popup links to the official facility record`);
+ check(await popup.getByRole('link',{name:'Call 08 1234 5678'}).getAttribute('href')==='tel:0812345678',`${width}px published facility phone can be called directly`);
  check(text.includes('cache up to 2 min')&&!text.includes('Open now'),`${width}px source fetch time is visible without inventing live opening status`);
  await page.locator('.leaflet-popup-close-button').click();
  const unknown=page.locator('.toilet-marker.toilet-unknown');
