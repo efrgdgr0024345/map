@@ -63,6 +63,8 @@ jobs:
       - run: node --check tests/browser-nearby-bus.mjs
       - run: node --check tests/browser-nearby-onboard.mjs
       - run: node --check assets/app.js
+      - run: node --check assets/support.js
+      - run: node --check tests/browser-support.mjs
       - run: node --check assets/routelogic.js
       - run: node --check assets/search-stream.js
       - run: node --check assets/planner.js
@@ -107,6 +109,7 @@ jobs:
               raise SystemExit('The local test host failed to start.')
           PY
       - run: node tests/browser-settings.mjs
+      - run: node tests/browser-support.mjs
       - run: node tests/browser-toilets.mjs
       - run: node tests/browser-map-only.mjs
       - run: node tests/browser-nearby-onboard.mjs

@@ -1,0 +1,41 @@
+#map-support { color: #74414c; }
+#map-support.support-enabled { background: #f8e7e8; color: #702737; }
+.support-dialog { width: min(590px, calc(100% - 28px)); padding: 20px 22px; }
+.support-dialog .timetable-header { align-items: center; }
+.support-dialog .dialog-map-only { position: static; order: 1; margin-left: auto; box-shadow: none; white-space: nowrap; }
+.support-dialog .dialog-close { order: 2; flex: none; }
+.support-dialog h2 { margin: 0; font-size: 24px; }
+.support-intro, .support-note, .support-status { color: #46554a; font-size: 13px; line-height: 1.45; margin: 6px 0 12px; }
+.support-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.support-filters legend { padding: 0; margin-bottom: 5px; font-size: 12px; font-weight: 750; }
+.support-check { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 5px 8px; background: #f5f8f4; border: 1px solid #dfe7db; border-radius: 8px; font-size: 12px; line-height: 1.25; cursor: pointer; }
+.support-check:has(input:checked) { background: #e4f0e7; border-color: #7ba18b; }
+.support-check input, .support-options input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: #17614a; }
+.support-options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: 9px 0 5px; }
+.support-options label { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; cursor: pointer; }
+#support-map, .support-action { font: inherit; font-weight: 700; cursor: pointer; border: 1px solid #adc8b4; border-radius: 8px; background: #e9f4ec; color: #214d3d; min-height: 40px; padding: 6px 10px; }
+.support-note { margin-bottom: 8px; font-size: 11px; }
+.support-status { font-weight: 650; margin-bottom: 6px; }
+.support-results { display: grid; gap: 8px; }
+.support-card { padding: 10px 11px; border: 1px solid #dfe7db; border-radius: 10px; background: #fff; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.support-card h3, .support-name { display: block; margin: 0; font-size: 14px; font-weight: 750; color: #172f26; }
+.support-card p, .leaflet-popup .support-card p { margin: 3px 0 7px; color: #46554a; }
+.support-card a, .support-offer a { color: #155d4a; font-weight: 650; }
+.support-offers { list-style: none; padding: 0; margin: 5px 0 6px; }
+.support-offer { display: grid; gap: 2px; padding: 5px 0; }
+.support-offer + .support-offer { border-top: 1px solid #edf1ea; }
+.support-hours { font-size: 11px; font-weight: 650; }
+.support-hours.support-open { color: #155b42; }
+.support-hours.support-call { color: #774900; }
+.support-hours.support-closed { color: #605853; }
+.support-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.support-public a + a { margin-left: 12px; }
+.support-popup { min-width: 210px; max-width: 305px; padding: 0; border: 0; }
+.support-marker { display: grid; place-items: center; }
+.support-pin-symbol { display: grid; place-items: center; min-width: 33px; height: 31px; padding: 0 4px; border: 2px solid #fff; border-radius: 11px 11px 11px 3px; box-shadow: 0 2px 6px #12292160; background: #1a634e; color: #fff; font-size: 9px; font-weight: 800; white-space: nowrap; }
+.support-call .support-pin-symbol { background: #925800; }
+.support-closed .support-pin-symbol { background: #635e58; }
+@media (max-width: 760px) {
+  .support-dialog { width: 100%; padding: 15px 14px max(18px, env(safe-area-inset-bottom)); }
+  .support-check { padding-inline: 6px; }
+}

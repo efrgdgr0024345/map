@@ -16,7 +16,7 @@
     'layer-pins': 'Looking for map pins…'
   };
   const searchProgressState = { plan: '', nearby: '', layer: '' };
-  const pinPaneOrder = { phones: 601, places: 602, toilets: 603, showers: 604 };
+  const pinPaneOrder = { phones: 601, places: 602, toilets: 603, showers: 604, support: 605 };
   const nearbyPalette = ['#1260A2','#A43E24','#6A3D9A','#007A72','#A72B64','#815320','#34439D','#4F691F','#B54C0D','#2B6980','#763E5E','#4F6379'];
   // Temporary last-mile test threshold; increase this value for production tuning.
   const LAST_MILE_UBER_THRESHOLD_SECONDS = 180;
@@ -70,6 +70,7 @@
   }
 
   const preferences = readPreferences();
+  const supportPreferences = { ...preferences.support };
   for (const key of Object.keys(settings)) if (typeof preferences.settings?.[key] === 'boolean') settings[key] = preferences.settings[key];
   if (typeof preferences.settings?.openToiletsOnly !== 'boolean' && typeof preferences.settings?.unknownToilets === 'boolean') {
     settings.openToiletsOnly = !preferences.settings.unknownToilets;
@@ -78,7 +79,8 @@
   for (const mode of Object.keys(searchModes)) if (typeof preferences.searchModes?.[mode] === 'boolean') searchModes[mode] = preferences.searchModes[mode];
 
   function savePreferences() {
-    const value = JSON.stringify({ settings, layers, searchModes, mapOnly: state.mapOnly });
+    const support = Object.keys(supportPreferences).length ? supportPreferences : undefined;
+    const value = JSON.stringify({ settings, layers, searchModes, mapOnly: state.mapOnly, support });
     try {
       const cookie = `${preferencesKey}=${encodeURIComponent(value)}`;
       const path = new URL('./', location.href).pathname;
@@ -92,10 +94,11 @@
     if (layers[key] === visible) return;
     layers[key] = visible;
     savePreferences();
+    supportUi?.refresh();
   }
   const noticeAsset = document.currentScript?.dataset.stopNotices;
   const showerAsset = document.currentScript?.dataset.showers;
-  let stopNotices = [], noticeRequest, backupCheck, showerRequest, showerLayers;
+  let stopNotices = [], noticeRequest, backupCheck, showerRequest, showerLayers, supportUi;
 
   const state = {
     mapOnly: false, mapOnlyDialogs: [], mapOnlyClosedDialogs: new WeakMap(), mapOnlyFocus: null,
@@ -210,6 +213,7 @@
       if (!enabled && document.activeElement === button) $('open-settings').focus({ preventScroll: true });
       button.hidden = !enabled;
     }
+    supportUi?.refresh();
   }
 
   function setSetting(key, enabled) {
@@ -270,6 +274,8 @@
     const popup = make('div', 'toilet-popup shower-popup');
     popup.append(make('strong', '', site.name), make('span', '', site.address),
       make('span', '', site.hours), make('span', '', site.access));
+    const additional = supportUi?.extraShowerDetails(site.name);
+    if (additional) popup.append(additional);
     if (site.phone) {
       const phone = make('a', '', `Call ${site.phone}`);
       phone.href = `tel:${site.phone.replace(/[^0-9+]/g, '')}`;
@@ -299,11 +305,13 @@
         const point = [site.lat, site.lon];
         const marker = L.marker(point, { icon, pane: 'showersPins', title: `${site.name} · shower service`, alt: `${site.name} · shower service`, bubblingMouseEvents: false, zIndexOffset: 1250 })
           .bindPopup(() => showerPopup(site), toiletPopupOptions()).addTo(layer);
+        marker.showerName = site.name;
         const button = nearbyButton(site.name, async () => {
           if (!settings.showers) return;
           await setShowersVisible(true);
           if (!state.showersEnabled) return;
           $('settings').close();
+          if (supportUi?.filterShowers()) { supportUi.openShower(site.name); return; }
           pauseMapFollowing();
           map.setView(point, 17, { animate: false });
           marker.openPopup();
@@ -344,16 +352,24 @@
   async function updateShowers(focus = null) {
     if (!state.showersEnabled) {
       if (showerLayers) map.removeLayer(showerLayers);
+      supportUi?.refresh();
       return;
     }
     try {
       const layer = await loadShowers();
       if (!state.showersEnabled) return;
+      if (supportUi?.filterShowers()) {
+        map.removeLayer(layer);
+        supportUi.refresh();
+        if (focus) finishLayerFocus(focus, supportUi.showerPoints(), 'No shower services match the opening hours filter.');
+        return;
+      }
       if (!map.hasLayer(layer)) layer.addTo(map);
       finishLayerFocus(focus, layer.getLayers().map(marker => {
         const { lat, lng } = marker.getLatLng();
         return { lat, lon: lng };
       }), 'No shower services are listed.');
+      supportUi?.refresh();
     } catch { showShowerError(focus); }
   }
 
@@ -1844,7 +1860,11 @@
     if (toilet.amenities?.length) popup.append(make('span', '', toilet.amenities.join(' · ')));
     for (const note of toilet.notes || []) popup.append(make('span', '', `${note.label}: ${note.text}`));
     if (toilet.operator) popup.append(make('span', '', `Managed by ${toilet.operator}`));
-    if (toilet.contactPhone) popup.append(make('span', '', `Public contact: ${toilet.contactPhone}`));
+    if (toilet.contactPhone) {
+      const phone = make('a', '', `Call ${toilet.contactPhone}`);
+      phone.href = `tel:${toilet.contactPhone.replace(/[^0-9+]/g, '')}`;
+      popup.append(phone);
+    }
     if (!details) popup.append(make('small', 'toilet-detail-state', 'Loading access and facility notes…'));
     const source = make('a', '', 'National Public Toilet Map · official record'); source.href = toilet.sourceUrl; source.target = '_blank'; source.rel = 'noopener noreferrer';
     popup.append(source, make('small', 'toilet-freshness', toiletFreshness(metadata)), make('small', '', 'Published information, not live occupancy or guaranteed access. © Commonwealth of Australia.'));
@@ -3753,6 +3773,17 @@
     $('map-toilets').addEventListener('click', () => {
       const focus = focusLayerShortcut('toilets', state.toiletsEnabled, state.toiletLayers);
       setToiletsVisible(Boolean(focus), focus);
+    });
+    supportUi = window.NextstopSupport?.init({
+      map, preferences: supportPreferences, save: savePreferences, layerEnabled: key => layers[key], setLayer: setSetting,
+      showerMarker: name => showerLayers && map.hasLayer(showerLayers) && showerLayers.getLayers().find(marker => marker.showerName === name),
+      refreshShowers: updateShowers,
+      popupOptions: toiletPopupOptions,
+      plan: point => { map.closePopup(); chooseSearchPlace('destination', point); },
+      showPoint: (point, marker) => { pauseMapFollowing(); setPanel(false); map.setView(point, 17, { animate: false }); marker.openPopup(); },
+      focusPoints: points => finishLayerFocus(startLayerFocus('support'), points, 'No service locations match these filters.'),
+      focusPublic: key => key === 'toilets' ? fetchToilets(startLayerFocus(key)) : fetchPhones(startLayerFocus(key)),
+      empty: () => mapToast('No service locations match these filters.')
     });
     initSettings();
     $('station-browse-toggle').addEventListener('click', () => {

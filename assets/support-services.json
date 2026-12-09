@@ -1,0 +1,576 @@
+{
+  "checkedOn": "2026-12-09",
+  "holidays": ["2026-12-25", "2026-12-26", "2026-12-28", "2027-01-01", "2027-01-26", "2027-03-01", "2027-03-26", "2027-03-28", "2027-03-29", "2027-04-25", "2027-04-26", "2027-06-07", "2027-09-27", "2027-12-25", "2027-12-26", "2027-12-27", "2027-12-28"],
+  "sites": [
+    {
+      "id": "ruah",
+      "name": "Ruah Engagement Hub",
+      "address": "247 James Street, Northbridge",
+      "point": [-31.946362, 115.85298],
+      "phone": "13 78 24",
+      "source": "https://ruah.org.au/services-support/housing-and-homelessness/ruah-engagement-hub/",
+      "showerName": "Ruah Engagement Hub",
+      "offers": [
+        {
+          "types": ["showers", "food", "essentials", "charging", "rest"],
+          "hours": "Mon–Fri 8:30 am–2 pm, excluding public holidays.",
+          "slots": [[[1, 2, 3, 4, 5], 510, 840]],
+          "access": "Drop in, age 20 and over. Showers, packaged food, clothing, toiletries, telephone charging, computers and a place to sit.",
+          "holidays": "closed"
+        },
+        {
+          "types": ["tonight"],
+          "hours": "Every night 7 pm–7 am. Self-present at 7 pm. Entry cutoff 10 pm.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 1140, 1320]],
+          "access": "Ruah Safe Night Space is for adult women only. A limited number of walk-in places. Ask about space and access.",
+          "holidays": "open",
+          "callFirst": true,
+          "title": "Ruah Safe Night Space",
+          "source": "https://ruah.org.au/services-support/housing-and-homelessness/safe-night-space/"
+        }
+      ]
+    },
+    {
+      "id": "tranby",
+      "name": "Uniting WA Tranby Hub",
+      "address": "Unit 10, 5 Aberdeen Street, Perth",
+      "point": [-31.950927, 115.867145],
+      "phone": "08 9220 1288",
+      "source": "https://unitingwa.org.au/get-support/homelessness-housing/crisis-urgent-support/tranby-homelessness-hub/",
+      "showerName": "Uniting WA Tranby Hub",
+      "offers": [
+        {
+          "types": ["showers", "laundry", "charging", "rest"],
+          "hours": "Mon–Fri 7 am–2:30 pm; Sat 7–11 am; Sun noon–4 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 420, 870], [[6], 420, 660], [[7], 720, 960]],
+          "access": "Rough-sleeper hours. Adults 18 and over sleeping rough or temporarily in crisis accommodation. Ask staff about appointments and laundry capacity.",
+          "holidays": "open"
+        },
+        {
+          "types": ["food"],
+          "hours": "Mon–Fri breakfast 7–9 am and lunch 11–11:45 am. Sat breakfast 7–9 am and lunch 10–10:45 am. Sun meals noon–1:30 pm and 2:45–3:30 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 420, 540], [[1, 2, 3, 4, 5], 660, 705], [[6], 420, 540], [[6], 600, 645], [[7], 720, 810], [[7], 885, 930]],
+          "access": "For adults 18 and over sleeping rough or temporarily in crisis accommodation.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "st-pats",
+      "name": "St Pat’s Engagement Hub",
+      "address": "12 Queen Victoria Street, Fremantle",
+      "point": [-32.04907, 115.749925],
+      "phone": "08 6372 4800",
+      "source": "https://stpats.com.au/engagement-hub/",
+      "showerName": "St Pat’s Engagement Hub",
+      "offers": [
+        {
+          "types": ["showers", "essentials"],
+          "hours": "Mon–Fri 7:30 am–1 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 450, 780]],
+          "access": "Free showers and hygiene products."
+        },
+        {
+          "types": ["food"],
+          "hours": "Mon–Fri breakfast from 8 am and lunch from 11:30 am.",
+          "access": "Free meals. The provider lists start times only."
+        },
+        {
+          "types": ["lockers", "charging", "rest"],
+          "hours": "Mon–Fri 7:30 am–2 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 450, 840]],
+          "access": "Day lockers, phone charging and computer access."
+        },
+        {
+          "types": ["laundry"],
+          "hours": "Wed and Fri 7:30–10:30 am.",
+          "slots": [[[3, 5], 450, 630]],
+          "access": "Free Orange Sky laundry.",
+          "source": "https://stpats.com.au/health/"
+        },
+        {
+          "types": ["health"],
+          "hours": "Freo Street Doctor Tue and Thu 9:30 am–12:30 pm.",
+          "slots": [[[2, 4], 570, 750]],
+          "access": "Walk-in GP sessions. Ask the hub about nurse and dental availability.",
+          "source": "https://stpats.com.au/health/"
+        },
+        {
+          "types": ["relief"],
+          "hours": "Crisis assessment intake Mon–Fri 7:30–10 am.",
+          "slots": [[[1, 2, 3, 4, 5], 450, 600]],
+          "access": "Ask for an assessment for food or transport vouchers. Bring documents if available.",
+          "callFirst": true,
+          "source": "https://stpats.com.au/emergency-relief/"
+        }
+      ]
+    },
+    {
+      "id": "karnany",
+      "name": "Karnany Engagement Hub",
+      "address": "25 Spring Park Road, Midland",
+      "point": [-31.887887, 116.001623],
+      "phone": "08 9274 7929",
+      "source": "https://indigojunction.org.au/ourservices/housing-community/",
+      "showerName": "Karnany Engagement Hub",
+      "offers": [
+        {
+          "types": ["showers", "laundry", "rest"],
+          "hours": "Mon–Fri 9 am–noon and 1–4 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 540, 720], [[1, 2, 3, 4, 5], 780, 960]],
+          "access": "Ask the triage worker about shower and laundry capacity.",
+          "callFirst": true
+        },
+        {
+          "types": ["food"],
+          "hours": "Tue 9 am–noon for hot breakfast; 1:15–1:45 pm for Mobile Foodbank.",
+          "slots": [[[2], 540, 720], [[2], 795, 825]],
+          "access": "Breakfast has limited availability. Mobile Foodbank groceries are low-cost and need a referral.",
+          "callFirst": true
+        },
+        {
+          "types": ["health"],
+          "hours": "Tue 9 am–noon.",
+          "slots": [[[2], 540, 720]],
+          "access": "Visiting 360 Street Doctor."
+        },
+        {
+          "types": ["relief"],
+          "hours": "Office hours Mon–Fri 9 am–noon and 1–4 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 540, 720], [[1, 2, 3, 4, 5], 780, 960]],
+          "access": "Appointment required for food, pharmacy or travel vouchers. Local area and concession criteria apply.",
+          "callFirst": true
+        }
+      ]
+    },
+    {
+      "id": "centre-of-hope",
+      "name": "Rockingham Centre of Hope",
+      "address": "7 Willmott Drive, Cooloongup",
+      "point": [-32.299813, 115.746158],
+      "phone": "08 9527 3460",
+      "source": "https://www.salvationarmy.org.au/rockingham/get-help/",
+      "showerName": "Rockingham Centre of Hope",
+      "offers": [
+        {
+          "types": ["food", "showers", "laundry", "charging", "rest"],
+          "hours": "Tue, Wed and Fri 9 am–1 pm.",
+          "slots": [[[2, 3, 5], 540, 780]],
+          "access": "Drop-in, light meals, Wi-Fi, showers, washing facilities and free bread. Hampers on Tuesday and Wednesday."
+        },
+        {
+          "types": ["health"],
+          "hours": "Tue 10 am–2 pm.",
+          "slots": [[[2], 600, 840]],
+          "access": "Freo Street Doctor. Medicare card required."
+        }
+      ]
+    },
+    {
+      "id": "royal",
+      "name": "East Perth outreach site",
+      "source": "https://perth.wa.gov.au/community/community-services-and-facilities/homeless-services",
+      "locations": {"2026-12-13": {"address": "Moort-ak Waadiny / Wellington Square, East Perth · 13 December roster", "point": [-31.955805, 115.871776]}},
+      "address": "158 Royal Street, East Perth",
+      "point": [-31.951522, 115.870842],
+      "phone": "08 9461 3333",
+      "offers": [
+        {
+          "types": ["food"],
+          "hours": "Regular roster Mon–Fri 5–8 pm; Sun 8–11 am.",
+          "slots": [[[1, 2, 3, 4, 5], 1020, 1200], [[7], 480, 660]],
+          "access": "Free meals. Check the City roster for providers and holiday changes.",
+          "confirmDates": ["2026-12-13", "2027-01-16"],
+          "dates": {"2026-12-13": [[[7], 480, 660]]}
+        },
+        {
+          "types": ["laundry"],
+          "hours": "Regular Orange Sky shifts Tue and Thu 5–8 pm; Sun 8–11 am.",
+          "slots": [[[2, 4], 1020, 1200], [[7], 480, 660]],
+          "access": "Free mobile laundry. Check the current roster.",
+          "confirmDates": ["2026-12-13", "2027-01-16"],
+          "dates": {"2026-12-13": [[[7], 480, 660]]}
+        },
+        {
+          "types": ["showers"],
+          "hours": "Mobile shower times vary; check the current City roster.",
+          "access": "Call the City for the current shower shift."
+        },
+        {
+          "types": ["essentials"],
+          "hours": "Clothing on Tue and Thu 5–8 pm and Sun 8–11 am; hygiene supplies normally Tue 5–8 pm.",
+          "slots": [[[2, 4], 1020, 1200], [[7], 480, 660]],
+          "access": "Items vary by provider. Check the City roster for sleeping bags, clothes and toiletries.",
+          "confirmDates": ["2026-12-13", "2027-01-16"],
+          "dates": {"2026-12-13": [[[7], 480, 660]]}
+        },
+        {
+          "types": ["health"],
+          "hours": "Regular Street Doctor roster Mon–Thu 5–8 pm.",
+          "slots": [[[1, 2, 3, 4], 1020, 1200]],
+          "access": "Visiting clinic. Check the current roster.",
+          "confirmDates": ["2026-12-13", "2027-01-16"],
+          "dates": {"2026-12-13": []}
+        }
+      ]
+    },
+    {
+      "id": "passages",
+      "name": "Passages Perth Youth Engagement Hub",
+      "source": "https://www.vinnies.org.au/wa/services-in-western-australia/passages-youth-engagement-hub",
+      "address": "143 Edward Street, Perth",
+      "point": [-31.947229, 115.867667],
+      "phone": "08 9228 1478",
+      "offers": [
+        {
+          "types": ["food", "showers", "laundry", "essentials", "charging", "rest"],
+          "hours": "Mon–Thu 9 am–noon and 1–4 pm; Fri 9 am–1 pm.",
+          "slots": [[[1, 2, 3, 4], 540, 720], [[1, 2, 3, 4], 780, 960], [[5], 540, 780]],
+          "access": "For people aged 12–25. Food, clothing, showers, laundry, phone and computer access."
+        }
+      ]
+    },
+    {
+      "id": "midland-meals",
+      "name": "Midland Meals",
+      "source": "https://www.midlandmealsinc.com.au/",
+      "address": "56 Morrison Road, Midland",
+      "point": [-31.886668, 116.002759],
+      "email": "admin@midlandmealsinc.com.au",
+      "offers": [
+        {
+          "types": ["food", "essentials"],
+          "hours": "Daily 6–7:30 pm.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 1080, 1170]],
+          "access": "Free meals. Walk up to the sea container. Clothing and essentials vary with supplies.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "joondalup-meals",
+      "name": "Meal Connect Joondalup",
+      "source": "https://waconnect.org.au/meal-connect-joondalup/",
+      "address": "Joondalup Lotteries House, Davidson Terrace, Joondalup",
+      "point": [-31.744116, 115.771708],
+      "phone": "0477 331 696",
+      "offers": [
+        {
+          "types": ["food"],
+          "hours": "Wed noon–2 pm.",
+          "slots": [[[3], 720, 840]],
+          "access": "Walk-in food service."
+        }
+      ]
+    },
+    {
+      "id": "local-hub",
+      "name": "The Local Hub",
+      "source": "https://www.dreambuilderscare.org.au/our-services",
+      "address": "334–336 Great Eastern Highway, Midland",
+      "point": [-31.889616, 115.999775],
+      "phone": "0411 736 770",
+      "offers": [
+        {
+          "types": ["showers"],
+          "hours": "Daily 10 am–3 pm.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 600, 900]],
+          "access": "Towels and toiletries when available."
+        },
+        {
+          "types": ["food"],
+          "hours": "Thu breakfast 8–9:30 am; Tue, Thu, Fri and Sun dinner 6–7 pm.",
+          "slots": [[[4], 480, 570], [[2, 4, 5, 7], 1080, 1140]],
+          "access": "Free community meals. Ask about bread, produce and takeaway food."
+        },
+        {
+          "types": ["laundry"],
+          "hours": "Thu 8–11 am.",
+          "slots": [[[4], 480, 660]],
+          "access": "Free Orange Sky mobile laundry."
+        }
+      ]
+    },
+    {
+      "id": "shopfront",
+      "name": "The Shopfront",
+      "source": "https://shopfront.perthcatholic.org.au/about-us/",
+      "address": "59 John Street, Bentley",
+      "point": [-31.997285, 115.924472],
+      "phone": "08 9371 9109",
+      "offers": [
+        {
+          "types": ["food", "rest"],
+          "hours": "Mon–Fri 11 am–1 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 660, 780]],
+          "access": "Adult walk-in service with food and drinks. Ask what assistance is available."
+        },
+        {
+          "types": ["health"],
+          "hours": "Tue 11 am–1 pm.",
+          "slots": [[[2], 660, 780]],
+          "access": "Visiting Homeless Healthcare doctor.",
+          "title": "Visiting doctor"
+        }
+      ]
+    },
+    {
+      "id": "perth-library",
+      "name": "City of Perth Library",
+      "source": "https://perth.wa.gov.au/community/community-services-and-facilities/city-of-perth-library",
+      "address": "573 Hay Street, Perth",
+      "point": [-31.95517, 115.861226],
+      "phone": "08 9461 3500",
+      "offers": [
+        {
+          "types": ["charging", "rest"],
+          "hours": "Mon–Fri 8 am–6 pm; Sat 10 am–4 pm; Sun noon–4 pm. Closed public holidays.",
+          "slots": [[[1, 2, 3, 4, 5], 480, 1080], [[6], 600, 960], [[7], 720, 960]],
+          "access": "Free Wi-Fi and indoor seating. Ask for a guest computer pass, up to 40 minutes a day.",
+          "holidays": "closed",
+          "source": "https://perth.wa.gov.au/community/community-services-and-facilities/city-of-perth-library/computers-wifi-print-and-copy"
+        }
+      ]
+    },
+    {
+      "id": "state-library",
+      "name": "State Library of Western Australia",
+      "source": "https://toiletmap.gov.au/facility/60170",
+      "address": "25 Francis Street, Perth",
+      "point": [-31.948822, 115.860565],
+      "phone": "08 9427 3111",
+      "offers": [
+        {
+          "types": ["water"],
+          "hours": "Mon–Thu 9 am–8 pm; Fri 9 am–5:30 pm; Sat–Sun 10 am–5:30 pm.",
+          "slots": [[[1, 2, 3, 4], 540, 1200], [[5], 540, 1050], [[6, 7], 600, 1050]],
+          "access": "The National Public Toilet Map lists drinking water at this facility.",
+          "holidays": "closed"
+        }
+      ]
+    },
+    {
+      "id": "moore-water",
+      "name": "Moore Street drinking water",
+      "source": "https://toiletmap.gov.au/facility/53651",
+      "address": "Moore Street, Perth · near McIver Station",
+      "point": [-31.952437, 115.865568],
+      "phone": "08 9461 3333",
+      "offers": [
+        {
+          "types": ["water"],
+          "hours": "Listed 24 hours.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Drinking water listed at the public amenities near McIver Station.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "citiplace",
+      "name": "Citiplace Rest Centre",
+      "source": "https://www.visitperth.com/plan-a-stay/citiplace-rest-centre/",
+      "address": "Perth Station upper walkway, Barrack and Wellington Streets",
+      "point": [-31.951647, 115.860809],
+      "phone": "08 9461 3554",
+      "offers": [
+        {
+          "types": ["showers"],
+          "hours": "Sun–Thu 7 am–6:45 pm (to 11 pm in December); Fri and Sat 7 am–2:30 am.",
+          "slots": [[[7, 1, 2, 3, 4], 420, 1125], [[5, 6], 420, 150]],
+          "months": {"12": [[[7, 1, 2, 3, 4], 420, 1380], [[5, 6], 420, 150]]},
+          "closedDates": ["2026-12-25", "2027-03-26", "2027-12-25"],
+          "holidays": "open",
+          "access": "$10 for a private shower with soap and towel. Closed Good Friday and Christmas Day."
+        },
+        {
+          "types": ["lockers"],
+          "hours": "Sun–Thu 7 am–6 pm; Fri–Sat 7 am–10 pm.",
+          "slots": [[[7, 1, 2, 3, 4], 420, 1080], [[5, 6], 420, 1320]],
+          "access": "$11 for the day. Photo ID required. Collect luggage before the published locker cutoff.",
+          "closedDates": ["2026-12-25", "2027-03-26", "2027-12-25"],
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "derbarl",
+      "name": "Derbarl Yerrigan Health Service",
+      "source": "https://www.dyhs.org.au/clinics/east-perth/",
+      "address": "156 Wittenoom Street, East Perth",
+      "point": [-31.952808, 115.869525],
+      "phone": "1800 311 888",
+      "offers": [
+        {
+          "types": ["health"],
+          "hours": "Mon–Fri 8:30 am–5 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 510, 1020]],
+          "access": "Aboriginal community-controlled health service. Bookings encouraged; the clinic also takes walk-ins. Call to check eligibility."
+        }
+      ]
+    },
+    {
+      "id": "beacon",
+      "name": "The Beacon",
+      "source": "https://www.salvationarmy.org.au/locations/crisis-accommodation/the-beacon5/",
+      "address": "9 Aberdeen Street, Northbridge",
+      "point": [-31.950307, 115.866228],
+      "phone": "08 9492 7100",
+      "offers": [
+        {
+          "types": ["tonight"],
+          "hours": "Phone intake listed daily 8 am–4 pm.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 480, 960]],
+          "access": "Crisis accommodation. Call first to check intake and available places. Appointment required.",
+          "holidays": "open",
+          "callFirst": true,
+          "source": "https://waconnect.org.au/the-salvation-army-the-beacon/"
+        }
+      ]
+    },
+    {
+      "id": "tom-fisher",
+      "name": "Vinnies Tom Fisher House",
+      "source": "https://www.vinnies.org.au/wa/services-in-western-australia/vinnies-tom-fisher-house",
+      "phone": "08 9227 1445",
+      "offers": [
+        {
+          "types": ["tonight", "pets"],
+          "hours": "Nightly 5:30 pm–8:30 am.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 1050, 510]],
+          "access": "Free short stays for adults with long-term housing hardship. Singles, couples and friendly pets may be accommodated. Call to confirm intake and space.",
+          "holidays": "open",
+          "callFirst": true
+        }
+      ]
+    },
+    {
+      "id": "entrypoint",
+      "name": "Entrypoint Perth",
+      "source": "https://www.entrypointperth.com.au/",
+      "phone": "1800 124 684",
+      "offers": [
+        {
+          "types": ["tonight"],
+          "hours": "Mon–Fri 9 am–7 pm; Sat and Sun 9 am–5 pm. Closed public holidays.",
+          "slots": [[[1, 2, 3, 4, 5], 540, 1140], [[6, 7], 540, 1020]],
+          "access": "Free phone assessment and referral for crisis accommodation.",
+          "holidays": "closed"
+        }
+      ]
+    },
+    {
+      "id": "crisis-care",
+      "name": "Crisis Care",
+      "source": "https://www.wa.gov.au/service/community-services/community-support/crisis-care",
+      "phone": "1800 199 008",
+      "offers": [
+        {
+          "types": ["tonight"],
+          "hours": "After hours. Call the service for current availability.",
+          "access": "Advice and referral for urgent accommodation or family violence. Call 000 if someone is in immediate danger."
+        }
+      ]
+    },
+    {
+      "id": "violence",
+      "name": "WA Women’s Domestic Violence Helpline",
+      "source": "https://www.wa.gov.au/organisation/department-of-communities/family-and-domestic-violence-helplines-and-support-services",
+      "phone": "1800 007 339",
+      "offers": [
+        {
+          "types": ["tonight"],
+          "hours": "24 hours, every day.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Family violence support and refuge referrals, including for women with children.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "pets",
+      "name": "RSPCA WA Pets in Crisis",
+      "source": "https://www.rspcawa.org.au/get-help/fdv-crisis-care/",
+      "offers": [
+        {
+          "types": ["pets"],
+          "hours": "Contact a family violence service for referral.",
+          "access": "Free temporary care for eligible pets while a person affected by family violence moves to safety."
+        }
+      ]
+    },
+    {
+      "id": "erfas",
+      "name": "Emergency Relief and Food Access Service",
+      "source": "https://thefwc.org.au/emergency-relief/",
+      "phone": "1800 979 777",
+      "offers": [
+        {
+          "types": ["relief"],
+          "hours": "Mon–Fri 9:30 am–5 pm.",
+          "slots": [[[1, 2, 3, 4, 5], 570, 1020]],
+          "access": "Phone advice on local food and emergency relief, plus Foodbank referrals."
+        }
+      ]
+    },
+    {
+      "id": "healthdirect",
+      "name": "Healthdirect nurse line",
+      "source": "https://www.healthdirect.gov.au/how-healthdirect-can-help-you",
+      "phone": "1800 022 222",
+      "offers": [
+        {
+          "types": ["health"],
+          "hours": "24 hours, every day.",
+          "slots": [[[1, 2, 3, 4, 5, 6, 7], 0, 1440]],
+          "access": "Free nurse advice by phone. For a life-threatening emergency, call 000.",
+          "holidays": "open"
+        }
+      ]
+    },
+    {
+      "id": "gp-360",
+      "name": "360 Street Doctor",
+      "source": "https://www.360.org.au/services/360-street-doctor/",
+      "phone": "1300 706 922",
+      "offers": [
+        {
+          "types": ["health"],
+          "hours": "Mobile clinic times and addresses vary. Check the clinic timetable.",
+          "access": "Bulk-billed GP care, minor wound care and sexual health."
+        }
+      ]
+    },
+    {
+      "id": "perth-transport",
+      "name": "Perth Free Transit Zone",
+      "source": "https://www.transperth.wa.gov.au/tickets-fares/free-travel",
+      "address": "Perth Busport, Wellington Street, Perth",
+      "point": [-31.950293, 115.857372],
+      "phone": "13 62 13",
+      "offers": [
+        {
+          "types": ["transport"],
+          "hours": "Bus hours vary by route. Use the Transperth timetable.",
+          "access": "Free regular buses when you start and finish within the Perth Free Transit Zone. Perth CAT buses are free.",
+          "source": "https://www.transperth.wa.gov.au/Timetables/CAT-Timetables"
+        }
+      ]
+    },
+    {
+      "id": "joondalup-transport",
+      "name": "Joondalup CAT",
+      "source": "https://www.transperth.wa.gov.au/Timetables/CAT-Timetables",
+      "address": "Joondalup Station, Station Square",
+      "point": [-31.745117, 115.767462],
+      "phone": "13 62 13",
+      "offers": [
+        {
+          "types": ["transport"],
+          "hours": "Check the Red and Blue CAT timetables for running days and times.",
+          "access": "Free bus from Joondalup Station."
+        }
+      ]
+    }
+  ]
+}
