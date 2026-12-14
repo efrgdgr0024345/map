@@ -1,5 +1,7 @@
 # Nextstop delivery rules — read before changing this project
 
+**Route planning design and constraints:** see [docs/route-planning.md](docs/route-planning.md) before modifying journey search, walking verification, or the streaming trace.
+
 The user's standing goal is a working release ready for human testing at
 https://easyai.com.au/bus/. Complete routine implementation, checks, GitHub
 publication and the authorized hosting update without repeatedly asking for
